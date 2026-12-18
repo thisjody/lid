@@ -17,7 +17,7 @@ trusting the agent with them.
 ```
 your machine ──ssh──▶ build box (a cloud VM, off when idle)
                         │
-                        ├─ sandbox, one per job: the agent and your code, with a placeholder where the key would be
+                        ├─ sandbox, one per agent job: the agent and your code, with a placeholder for the key
                         │     │  every request leaves through
                         │     ▼
                         │  Discobox's proxy ── placeholder swapped for the real token ──▶ api.anthropic.com only
@@ -26,7 +26,7 @@ your machine ──ssh──▶ build box (a cloud VM, off when idle)
                         └─ gateway (read-only tools) ──▶ ToolHive tool servers, which hold the GitHub token
 ```
 
-- **Sandbox.** Each job runs in its own throwaway sandbox made by [Discobox](https://github.com/discobox-ai/discobox): an
+- **Sandbox.** Each agent job runs in its own throwaway sandbox made by [Discobox](https://github.com/discobox-ai/discobox): an
   isolated container inside a small virtual machine that Discobox runs for all jobs. It is created for the job and
   archived when the job ends.
 - **Placeholder and swap.** Where the agent expects its Claude token, the sandbox holds a placeholder (Discobox calls it a
@@ -42,8 +42,17 @@ your machine ──ssh──▶ build box (a cloud VM, off when idle)
   refuses write tools and logs every call. Behind it, [ToolHive](https://github.com/stacklok/toolhive) runs each tool
   server in its own container ([Podman](https://github.com/podman-container-tools/podman), rootless) and keeps that
   tool's credential there, so the job gets an address, never a token.
-- **Audit.** Every web request a sandbox makes goes through Discobox's proxy and is logged. A job fails if the log shows
-  traffic it should not have.
+- **Checks before a job starts.** An agent job also refuses to start unless the host firewall is up (the cloud
+  metadata server refuses the box user, which Discobox's proxy runs as), no unexpected host port is reachable from
+  a sandbox, and the token refresh timer is running.
+- **Audit.** Every web request a sandbox makes goes through Discobox's proxy and is logged. A job fails if the log
+  shows traffic it should not have: for an agent job, any tool-connector traffic or any answer from the cloud
+  metadata server; for a command job, any request at all. A log that cannot be read counts as a failure.
+- **Upkeep on the box.** Three things run on their own. `idle_shutdown.sh` (root cron, every 5 minutes) powers the
+  box off after 15 to 20 minutes with no ssh session, job, live sandbox or load. `discobox-ensure.timer` starts the
+  Discobox server at boot and checks every 15 seconds; nothing else may start one, because a second server shuts
+  the first down and kills every running job. `job-sweep.timer` (every 5 minutes) audits, archives and closes a job
+  whose worker died.
 
 What a sandbox can still do: an agent sandbox can reach the internet while the agent runs (Discobox's default, which lets
 a box install what it needs at boot). So a job's code and output could leave the box; the token cannot.
