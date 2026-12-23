@@ -86,8 +86,8 @@ commit differs from them only in comments, docs and test selection.
 - **Agent jobs:** up to 6 in parallel; a 7th is refused before it starts. lid does not queue jobs: a 7th
   concurrent job exits 5 before its box is made. A backlog of 12, fed 6 at a time by the caller, drains with no failure.
 - **Command jobs:** up to 8 shards (the sandbox ceiling), and `shards x workers` up to 2 x the pool's vCPUs.
-- Creating a sandbox took p50 12 s and p99 26 s with 6 at once (24 s and 41 s in an earlier run); host memory peaked at
-  7.4 to 11.2 of 30 GB.
+- Creating a sandbox took p50 12 s and p99 24 s with 6 at once (between 12 / 26 s and 16 / 29 s in earlier runs); host
+  memory in use peaked at 19.3 of 30 GB, the pool VM included.
 
 ## Standing one up
 

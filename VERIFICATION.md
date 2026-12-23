@@ -7,7 +7,7 @@ the numbers below come from them.
 
 | check | how | result |
 |---|---|---|
-| Unit, regression and property tests | `tests/gate/suite.sh` in a Discobox box: every script through `bash -n`, every Python file compiled, the route lock's self-test, and the full pytest suite with Hypothesis at its gate profile (at least 2,000 generated cases per property) | pass |
+| Unit, regression and property tests | `tests/gate/suite.sh` in a Discobox box (run it where no Discobox server is running, as the gate does: on a host with a live server, two process-table tests and `red.sh` fail): every script through `bash -n`, every Python file compiled, the route lock's self-test, and the full pytest suite with Hypothesis at its gate profile (at least 2,000 generated cases per property) | pass |
 | Tests that can fail | `tests/red/red_checks.py`: each critical guard (the credential route lock, the safe unpacker, the lock check, the leak check, the egress pins) is removed or inverted in turn, and its test must go red | pass: 33 of 33 |
 | Mutation testing | mutmut 3 over the guard modules, the soak verdict and the orphaned-job sweep: 2,779 mutants, 2,565 caught, 210 survived, 4 with no test; the survivors are listed below by class | done |
 | Install from nothing | a new Debian 12 VM, a fresh clone and a site file: `stack_up` installs and configures everything, and a second run changes nothing; `stack_test` passes (a)-(k); the decoy proof passes; a real Claude job and a fan-out job pass; no box is left running | pass |
@@ -124,7 +124,7 @@ On the default pool (6 vCPU, 20 GiB, on an n1-standard-8 host), with the final c
 |---|---|---|---|
 | 1, 2, 4 jobs | all pass | 6 / 6 s, 6 / 6 s, 10 / 11 s | 1, 2, 4 |
 | 6 jobs (the Claude cap) | all pass | 12 / 24 s | 6 |
-| 7 jobs | 6 pass, 1 refused at preflight | 13 / 24 s | 6 |
+| 7 jobs | 6 pass, 1 refused by the cap before its box was made (exit 5) | 13 / 24 s | 6 |
 | backlog of 12 | all pass, 6 at a time | 11 / 25 s | 6 |
 | fan-out, 8 shards (the box ceiling) | pass | 40 s | 8 |
 

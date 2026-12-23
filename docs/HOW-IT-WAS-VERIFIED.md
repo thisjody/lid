@@ -36,7 +36,7 @@ but a clean review is not a measured result. [judge-kit](https://github.com/this
   unreadable status check, the criterion stayed; the harness was changed to retry and record why, and the soak ran again.
 - **Test the code you ship.** A change to running code reruns the checks.
 - **Every fix goes through the loop:** a failing test first, then the fix, the suite, and a blind review of the fix.
-- **Say what was not done.** The security scan ran once, before its one finding was fixed, and was not rerun on the fix.
+- **Say what was not done.** The security scan ran twice: once before its one finding was fixed, and again on the final code, where it found none.
   The soak of the final code ran half its three hours before the test account ran out of credit, and the AI reviewers
   were not calibrated against held-out cases.
 
