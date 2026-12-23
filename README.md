@@ -75,8 +75,8 @@ a box install what it needs at boot). So a job's code and output could leave the
 - `scripts/lid/route_lock.py --self-test` covers the route lock's cases.
 
 How it was verified, and what that found, is in [`docs/HOW-IT-WAS-VERIFIED.md`](docs/HOW-IT-WAS-VERIFIED.md). What has been
-tested, how, and what hasn't, is in `VERIFICATION.md`. The checks ran on the pre-publication commits; this
-commit differs from them only in comments, docs and test selection.
+tested, how, and what hasn't, is in `VERIFICATION.md`. The checks ran on the pre-publication code; the code in
+this commit is identical to it, and only documentation differs.
 
 ## Capacity (measured, see `VERIFICATION.md`)
 
