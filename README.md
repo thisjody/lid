@@ -1,6 +1,9 @@
 # lid
 
-lid runs AI coding agents on your code, unattended, without giving them your keys. Each job gets a throwaway sandbox with
+lid runs AI coding agents on your code, unattended, without giving them your keys. It is assembled from
+[Discobox](https://github.com/discobox-ai/discobox), [agentgateway](https://github.com/agentgateway/agentgateway) and
+[ToolHive](https://github.com/stacklok/toolhive) under a pinned manifest; what was built is the part between them: the
+route lock, the decoy proof, the manifest and `stack_up`, and the job drivers. Each job gets a throwaway sandbox with
 no credentials in it. The one key the agent needs, for Claude's API, is added outside the sandbox on the way out, and only
 on requests to Anthropic. Every web request a sandbox makes is logged, and the machine turns itself off when nothing is
 running.
@@ -25,6 +28,12 @@ your machine ──ssh──▶ build box (a cloud VM, off when idle)
                         │     ▼
                         └─ gateway (read-only tools) ──▶ ToolHive tool servers, which hold the GitHub token
 ```
+
+The Claude token is swapped in at Discobox's proxy, outside the sandbox, and only on requests to `api.anthropic.com`;
+the one other credential, a read-only GitHub token, lives with its tool server in ToolHive and is reached only through
+agentgateway, so the agent gets an address, never a key. Another model provider's key could be swapped the same way, but
+the route lock covers only the Claude token and only `api.anthropic.com`, so a new provider would need its own entry in
+the lock.
 
 - **Sandbox.** Each agent job runs in its own throwaway sandbox made by [Discobox](https://github.com/discobox-ai/discobox): an
   isolated container inside a small virtual machine that Discobox runs for all jobs. It is created for the job and
@@ -54,8 +63,9 @@ your machine ──ssh──▶ build box (a cloud VM, off when idle)
   the first down and kills every running job. `job-sweep.timer` (every 5 minutes) audits, archives and closes a job
   whose worker died.
 
-What a sandbox can still do: an agent sandbox can reach the internet while the agent runs (Discobox's default, which lets
-a box install what it needs at boot). So a job's code and output could leave the box; the token cannot.
+What leaves the box: never the token. It is added outside the sandbox, on the way out, and goes only to
+`api.anthropic.com`. A job's code and output could leave, though: an agent sandbox can reach the internet while the agent
+runs (Discobox's default, which lets a box install what it needs at boot).
 
 ## Two kinds of job
 
