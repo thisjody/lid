@@ -149,6 +149,20 @@ versions pinned in `stack/stack.yaml`. Other clouds or credential schemes would 
 | [26-11-10-001](docs/adr/26-11-10-001-discobox-019-provisioning-defaults-route-lock.md) | Discobox 0.19: agent sandboxes run Discobox's own defaults; the credential route is the lock |
 | [26-11-17-002](docs/adr/26-11-17-002-box-stands-up-from-the-repo.md) | The build box stands up from the repo on a blank VM |
 
+## Feedback
+
+Corrections are wanted, on the route lock and the sandbox claims most of all: that the real token goes only to
+`api.anthropic.com`, and that nothing inside a sandbox can read it. `VERIFICATION.md` says what was checked and ends
+with the known limits.
+
+- Open an issue on this repository, one point per issue, citing the section of `VERIFICATION.md` or the file and
+  line. A one-line "`scripts/lid/route_lock.py`, the lock passes when ... because ..." is enough.
+- If something does not run, paste the command and the output.
+- If a statement here reads stronger than its evidence, say which one. That is the most useful kind.
+
+Every correction is fixed with a failing check first where one is possible, and is credited in
+`VERIFICATION.md` unless you ask otherwise.
+
 ## License
 
 Apache-2.0.
