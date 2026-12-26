@@ -149,6 +149,9 @@ versions pinned in `stack/stack.yaml`. Other clouds or credential schemes would 
 | [26-11-10-001](docs/adr/26-11-10-001-discobox-019-provisioning-defaults-route-lock.md) | Discobox 0.19: agent sandboxes run Discobox's own defaults; the credential route is the lock |
 | [26-11-17-002](docs/adr/26-11-17-002-box-stands-up-from-the-repo.md) | The build box stands up from the repo on a blank VM |
 
+The story behind this repo is on epistemic.sh: [lid](https://epistemic.sh/repos/lid/). It opens from
+[what it can't do](https://epistemic.sh/repos/what-it-cant-do/), which ties this repo to the others.
+
 ## Feedback
 
 Corrections are wanted, on the route lock and the sandbox claims most of all: that the real token goes only to
