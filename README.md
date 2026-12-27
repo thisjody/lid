@@ -56,7 +56,7 @@ agent, so adding a provider means changing the lock itself.
   a sandbox, and the token refresh timer is running.
 - **Audit.** Every web request a sandbox makes goes through Discobox's proxy and is logged. A job fails if the log
   shows traffic it should not have: for an agent job, any tool-connector traffic or any answer from the cloud
-  metadata server; for a command job, any request once its command starts (Discobox's own pool services excepted). A log that cannot
+  metadata server; for a command job, any request once its command starts (before then, refused requests and Discobox's own pool services pass). A log that cannot
   be read counts as a failure.
 - **Upkeep on the box.** Three things run on their own. `idle_shutdown.sh` (root cron, every 5 minutes) powers the
   box off after 15 to 20 minutes with no ssh session, job, live sandbox or load. `discobox-ensure.timer` starts the

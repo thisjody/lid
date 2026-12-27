@@ -198,8 +198,9 @@ On the published code (`scripts/` and `stack/` byte-identical to `7dc8e3a`):
 - The box user has passwordless sudo on GCE; the network boundary is by uid.
 - DNS lookups from a sandbox are not in the egress audit.
 - The idle shutdown checks ssh sessions and job workers first, then lists Discobox boxes (up to 20 s), and powers off
-  without checking again. A launch that connects in that gap, on the 4th idle run, is cut off; the job is closed as failed
-  after the next boot (exit 98, then the orphaned-job sweep), so the loss is recorded.
+  without checking again. A launch that connects in that gap, on the 4th idle run, is cut off; a job whose worker had started is closed as failed
+  after the next boot (exit 98, then the orphaned-job sweep); a launch cut before its worker started leaves no run log, and
+  only the desk's launch output (no `started` line) shows it.
 - Claude jobs run on Discobox's default egress. lid adds no rule for private address ranges, and the Claude-job audit
   fails a job only on tool-connector traffic or a metadata-server answer, so a request from a box to another private
   address would be logged as allowed. Whether such a route exists depends on Discobox's defaults and the site's network
