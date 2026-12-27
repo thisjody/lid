@@ -151,6 +151,14 @@ def test_lock_target_with_all_lock_hashes_passes(tmp_path, capsys):
     assert '1 pins' in capsys.readouterr().out
 
 
+def test_lock_refuses_a_target_with_one_hash_the_lock_lacks(tmp_path):
+    """Every target hash must be in the lock: one matching hash beside an unknown one is not enough (an unknown hash
+    would let pip install a wheel the lock never pinned)."""
+    lock = write(tmp_path / 'lock.txt', f'a==1 --hash=sha256:{H1} --hash=sha256:{H2}\n')
+    with pytest.raises(SystemExit, match='hashes not in the lock'):
+        lockcheck.main(lock, write(tmp_path / 't.txt', f'a==1 --hash=sha256:{H1} --hash=sha256:{H3}\n'))
+
+
 def test_lock_parse_refusal_message(tmp_path):
     with pytest.raises(SystemExit, match='unrecognized requirement line in .*: .foo==1.'):
         lockcheck.parse(write(tmp_path / 'l.txt', 'foo==1\n'))
