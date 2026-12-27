@@ -162,6 +162,25 @@ None changes a pass/fail decision:
 Two unpacker survivors are real gaps in the tests, not in the code: opening the archive without `r:gz` (which would also
 accept plain, bzip2 or xz tars) and reading a member in one call instead of in 1 MB chunks both pass the tests.
 
+## A second look (12/27)
+
+On the published code (`scripts/` and `stack/` byte-identical to `7dc8e3a`):
+
+- **Code that could go.** One read for code that could be removed without a change in behaviour found about 178 of
+  roughly 3,347 lines in `scripts/` and `stack/` (5.3%). Most of it is five copies of the same box create, audit and
+  remove code. None of it was taken.
+- **16 hand-planted mutants** on the route lock, the unpacker, the lock check, the idle shutdown, the site file, the
+  orphaned-job sweep, the loopback listener check and the job's credential filter, each against the whole gate suite.
+  The suite ran on the host, where the two process-table tests in `tests/test_no_autostart.py` fail with a live Discobox
+  server (as the Checks table says), so those two were left out and every other test ran. 13 mutants were caught. Three
+  were not, and each now has a test that fails on it and passes on the published code:
+  - the lock check accepting a pin when any one of its hashes is in the lock, rather than all of them
+    (`tests/test_inprocess.py`);
+  - the idle shutdown powering off after 10 idle minutes instead of 20 (`tests/test_regressions.py`);
+  - the idle shutdown counting a box that is waiting for its source, with its runtime stopped, as dead
+    (`tests/test_regressions.py`).
+- **The suite with those tests**, `tests/gate/suite.sh` in a Discobox box at `4e6ccbb`: 511 passed, no egress.
+
 
 ## Known limits
 
