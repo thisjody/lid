@@ -331,7 +331,7 @@ rm_box sbx_x; echo "rc=$? fails=[$FAILS]"'''
 
 
 # idle_shutdown's decisions, run for real with fakes for every probe it uses.
-def _idle(tmp_path, who='', sshd='1 sshd: /usr/sbin/sshd -D', worker='', load='0.01 0.01 0.01 1/1 1', boxes='{"sandboxes": []}', ja='inactive', units=''):
+def _idle(tmp_path, who='', sshd='1 sshd: /usr/sbin/sshd -D', worker='', load='0.01 0.01 0.01 1/1 1', boxes='{"sandboxes": []}', ja='inactive', units='', check=True):
     fake = tmp_path / 'bin'
     fake.mkdir(exist_ok=True)
     def w(n, body):
@@ -352,7 +352,7 @@ def _idle(tmp_path, who='', sshd='1 sshd: /usr/sbin/sshd -D', worker='', load='0
     p = tmp_path / 'idle.sh'
     p.write_text(src)
     env = {'PATH': f'{fake}:/usr/bin:/bin', 'IDLE_BOX_USER': 'builder', 'IDLE_DISCOBOX': str(fake / 'discobox')}
-    return sh(f'bash {p} --check', env=env).stdout.strip()
+    return sh(f'bash {p}' + (' --check' if check else ''), env=env).stdout.strip()
 
 
 def test_idle_decisions(tmp_path):
@@ -365,6 +365,27 @@ def test_idle_decisions(tmp_path):
     assert 'discobox-check-failed' in _idle(tmp_path, boxes='{"nope": 1}')
     assert 'job-agent' in _idle(tmp_path, ja='active')
     assert 'job-unit' in _idle(tmp_path, units='job-x.service loaded active running x')
+
+
+def test_a_box_awaiting_its_source_is_live_even_with_its_runtime_stopped(tmp_path):
+    """Upstream's live predicate: awaiting_source counts as live whatever the runtime says, so a job still uploading its
+    tree keeps the host up."""
+    box = '{"sandboxes":[{"runtime":{"state":"awaiting_source","runtimeState":"stopped"}}]}'
+    assert 'discobox-boxes=1' in _idle(tmp_path, boxes=box)
+    dead = '{"sandboxes":[{"runtime":{"state":"running","runtimeState":"stopped"}}]}'
+    assert _idle(tmp_path, boxes=dead) == 'idle'
+
+
+def test_power_off_only_after_four_idle_runs(tmp_path):
+    """Cron runs it every 5 min; the box powers off on the 4th idle run in a row (20 min), never sooner."""
+    for n in (1, 2, 3):
+        out = _idle(tmp_path, check=False)
+        assert 'SHUTDOWN' not in out and (tmp_path / 'count').read_text().strip() == str(n)
+    out = _idle(tmp_path, check=False)
+    assert 'SHUTDOWN' in out and (tmp_path / 'count').read_text().strip() == '0'
+    _idle(tmp_path, check=False)
+    out = _idle(tmp_path, who='builder pts/0', check=False)   # busy resets the count
+    assert 'SHUTDOWN' not in out and (tmp_path / 'count').read_text().strip() == '0'
 
 
 # the round-3 fix review's findings, as tests.
