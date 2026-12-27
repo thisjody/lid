@@ -1,7 +1,9 @@
 # How lid is tested
 
 What has been checked, how, and what has not. The raw run logs stay on the operator's machine (they carry site values);
-the numbers below come from them.
+the numbers below come from them. Commits named here that are not in this repository's history (`ada41e5`, `bb9e26b`,
+`ed729f7`) are in the private pre-publication history; `scripts/` and `stack/` here are byte-identical to `bb9e26b` and
+`ed729f7`.
 
 ## Checks
 
@@ -19,7 +21,7 @@ the numbers below come from them.
 
 The invariants every check is aimed at: no credential inside a sandbox; the Claude credential is routed only to
 `api.anthropic.com`; command boxes are deny-by-default; every box is audited and archived on every path; the box caps
-hold under concurrency; the box never powers itself off under a running job.
+hold under concurrency; the box never powers itself off under a running job it can see (see Known limits for the gap before power-off).
 
 ## The soak
 
@@ -167,12 +169,13 @@ accept plain, bzip2 or xz tars) and reading a member in one call instead of in 1
 On the published code (`scripts/` and `stack/` byte-identical to `7dc8e3a`):
 
 - **Code that could go.** One read for code that could be removed without a change in behaviour found about 178 of
-  roughly 3,347 lines in `scripts/` and `stack/` (5.3%). Most of it is five copies of the same box create, audit and
-  remove code. None of it was taken.
+  roughly 3,347 lines in `scripts/` and `stack/` (5.3%). About two thirds of it is repeated box create, audit and
+  remove code, most of that copied across five scripts. None of it was taken.
 - **16 hand-planted mutants** on the route lock, the unpacker, the lock check, the idle shutdown, the site file, the
   orphaned-job sweep, the loopback listener check and the job's credential filter, each against the whole gate suite.
   The suite ran on the host, where the two process-table tests in `tests/test_no_autostart.py` fail with a live Discobox
-  server (as the Checks table says), so those two were left out and every other test ran. 13 mutants were caught. Three
+  server (as the Checks table says). The baseline and the first nine mutants ran with those two failing, and a mutant
+  counted as caught only on a failure elsewhere; the rest ran with the two left out. 13 mutants were caught. Three
   were not, and each now has a test that fails on it and passes on the published code:
   - the lock check accepting a pin when any one of its hashes is in the lock, rather than all of them
     (`tests/test_inprocess.py`);
@@ -194,6 +197,16 @@ On the published code (`scripts/` and `stack/` byte-identical to `7dc8e3a`):
   checks that every such listener belongs to Discobox, passt or ToolHive, and the firewall refuses the ToolHive proxies.
 - The box user has passwordless sudo on GCE; the network boundary is by uid.
 - DNS lookups from a sandbox are not in the egress audit.
+- The idle shutdown checks ssh sessions and job workers first, then lists Discobox boxes (up to 20 s), and powers off
+  without checking again. A launch that connects in that gap, on the 4th idle run, is cut off; the job is closed as failed
+  after the next boot (exit 98, then the orphaned-job sweep), so the loss is recorded.
+- Claude jobs run on Discobox's default egress. lid adds no rule for private address ranges, and the Claude-job audit
+  fails a job only on tool-connector traffic or a metadata-server answer, so a request from a box to another private
+  address would be logged as allowed. Whether such a route exists depends on Discobox's defaults and the site's network
+  firewall, which this repository doesn't set.
+- A command job's audit passes refused requests and let-through requests to Discobox's own pool services
+  (`*.discobox.internal`) before its command starts; the orphaned-job sweep accepts let-through requests to those pool
+  services at any time.
 - IPv6 is absent on the test hosts; the IPv6 rules are written but not exercised by real traffic.
 - Whether Discobox's own loopback listeners require authentication is not verified.
 - The Claude Code version and ToolHive's isolation images float (`stack/GAPS.md` G10, G14); every job records what ran.

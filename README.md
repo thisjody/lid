@@ -56,7 +56,8 @@ agent, so adding a provider means changing the lock itself.
   a sandbox, and the token refresh timer is running.
 - **Audit.** Every web request a sandbox makes goes through Discobox's proxy and is logged. A job fails if the log
   shows traffic it should not have: for an agent job, any tool-connector traffic or any answer from the cloud
-  metadata server; for a command job, any request at all. A log that cannot be read counts as a failure.
+  metadata server; for a command job, any request once its command starts (Discobox's own pool services excepted). A log that cannot
+  be read counts as a failure.
 - **Upkeep on the box.** Three things run on their own. `idle_shutdown.sh` (root cron, every 5 minutes) powers the
   box off after 15 to 20 minutes with no ssh session, job, live sandbox or load. `discobox-ensure.timer` starts the
   Discobox server at boot and checks every 15 seconds; nothing else may start one, because a second server shuts
@@ -85,8 +86,9 @@ runs (Discobox's default, which lets a box install what it needs at boot).
 - `scripts/lid/route_lock.py --self-test` covers the route lock's cases.
 
 How it was verified, and what that found, is in [`docs/HOW-IT-WAS-VERIFIED.md`](docs/HOW-IT-WAS-VERIFIED.md). What has been
-tested, how, and what hasn't, is in `VERIFICATION.md`. The checks ran on the pre-publication code; the code in
-this commit is identical to it, and only documentation differs.
+tested, how, and what hasn't, is in `VERIFICATION.md`. The checks ran on the pre-publication code; `scripts/` and
+`stack/` in this commit are identical to it, and since then only documentation and three tests (see *A second look* in
+`VERIFICATION.md`) have been added.
 
 ## Capacity (measured, see `VERIFICATION.md`)
 
