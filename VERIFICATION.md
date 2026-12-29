@@ -2,8 +2,9 @@
 
 What has been checked, how, and what has not. The raw run logs stay on the operator's machine (they carry site values);
 the numbers below come from them. Commits named here that are not in this repository's history (`ada41e5`, `bb9e26b`,
-`ed729f7`) are in the private pre-publication history; `scripts/` and `stack/` here are byte-identical to `bb9e26b` and
-`ed729f7`.
+`ed729f7`) are in the private pre-publication history. The published release (`7dc8e3a`, `192aba3`) had `scripts/` and
+`stack/` byte-identical to `bb9e26b` and `ed729f7`; r2 (below) changes them, and the sections after it describe the
+release unless they say otherwise.
 
 ## Checks
 
@@ -12,7 +13,7 @@ the numbers below come from them. Commits named here that are not in this reposi
 | Unit, regression and property tests | `tests/gate/suite.sh` in a Discobox box (run it where no Discobox server is running, as the gate does: on a host with a live server, two process-table tests and `red.sh` fail): every script through `bash -n`, every Python file compiled, the route lock's self-test, and the full pytest suite with Hypothesis at its gate profile (at least 2,000 generated cases per property) | pass |
 | Tests that can fail | `tests/red/red_checks.py`: each critical guard (the credential route lock, the safe unpacker, the lock check, the leak check, the egress pins) is removed or inverted in turn, and its test must go red | pass: 33 of 33 |
 | Mutation testing | mutmut 3 over the guard modules, the soak verdict and the orphaned-job sweep: 2,779 mutants, 2,565 caught, 210 survived, 4 with no test; the survivors are listed below by class | done |
-| Install from nothing | a new Debian 12 VM, a fresh clone and a site file: `stack_up` installs and configures everything, and a second run changes nothing; `stack_test` passes (a)-(k); the decoy proof passes; a real Claude job and a fan-out job pass; no box is left running | pass |
+| Install from nothing (release `bb9e26b`; not rerun on r2, see below) | a new Debian 12 VM, a fresh clone and a site file: `stack_up` installs and configures everything, and a second run changes nothing; `stack_test` passes (a)-(k); the decoy proof passes; a real Claude job and a fan-out job pass; no box is left running | pass on `bb9e26b` |
 | Load | 1, 2, 4 and 6 parallel Claude jobs; a 7th refused by the cap; a backlog of 12 fed 6 at a time by the load harness (lid itself does not queue); a fan-out at the pool's box ceiling (8) | pass, figures below |
 | Chaos soak | 3 hours of continuous Claude and fan-out jobs while the Discobox server is killed, the GitHub tool server restarted, the gateway killed, the host rebooted and the ssh tunnel dropped mid-launch | **not complete on the final code**: 1.5 hours, 4 of 5 faults, no unexcused failure; stopped when the test account ran out of credit (details below) |
 | Code review | repeated blind reviews of the whole tree by a fresh reviewer against the invariants below, and of every fix; the last whole-tree review is described below | findings fixed or listed under *Known limits* |
@@ -20,8 +21,146 @@ the numbers below come from them. Commits named here that are not in this reposi
 | Security scan (claude-security) | the claude-security plugin (0.12.0), whole repository, medium effort: an inventory and threat model, 14 researchers by component and vulnerability class, then a three-voter panel on every candidate. Run first at `ada41e5`, then again on the final code at `ed729f7` | first run: 1 finding, LOW, fixed (see *The security finding*). Final run: 0 findings; all 96 files accounted for, 14 of 14 researchers returned, the one candidate rejected 0 to 3 (see *The final scan*) |
 
 The invariants every check is aimed at: no credential inside a sandbox; the Claude credential is routed only to
-`api.anthropic.com`; command boxes are deny-by-default; every box is audited and archived on every path; the box caps
+`api.anthropic.com`; command boxes are deny-by-default; every box is archived on every path, and audited except the DNS-check and canary boxes (see Known limits); the box caps
 hold under concurrency; the box never powers itself off under a running job it can see (see Known limits for the gap before power-off).
+
+The table above is the release at `bb9e26b`. The changes since then (r2) were checked by a smaller set, below.
+
+## r2: changes since `bb9e26b` and how far they are checked
+
+What changed:
+- **Check scripts' own boxes are swept.** `decoy_proof.sh`, `claude_canary.sh` and `stack_test.sh` archived their box
+  only from their EXIT trap, so a SIGKILL, or a server restart during that cleanup, left it live for good. Each now records
+  every box it makes in `~/scratch/_probes/<id>` with its own pid (including a box found after a create that was cut
+  short) and drops the record once the box is archived. `job_sweep.py` runs a second, independent pass over those
+  records: a box whose script is gone has its audit saved to `_probes/<id>.audit.json` and is archived. The audit is
+  saved, not judged: the pass checks only that it is complete, never what its exchanges were (its log line "audited and
+  archived" means that). An audit that fails or is incomplete (no exchanges list, truncated, unavailable pools) is
+  reported **unaudited**; a box
+  that will not archive stays recorded and is reported as **LEAK**; one box failing never skips the others or the
+  `_probes/sweep.log` line. Either pass failing never skips the other, and any leak, unaudited box or stopped pass makes
+  the sweep exit 1.
+- **A Claude job's audit that names unavailable pools is a violation** (it was read as complete).
+- **`disco_job.sh`'s launch checks.** `--inline-prompt` sends the prompt file's text as the agent's first request (one
+  argument to `claude -p`), refused at launch over 100 KB, starting with `-`, or holding a NUL byte (the shell drops
+  NULs, so `\0--x` reached claude as an option). The flag reaches the agent script from `job.conf`, never the box's
+  env, and `--env` refuses `EPI_*` names but `EPI_PLUGIN_DIR` (`--env EPI_INLINE_PROMPT=1` turned inline mode on with
+  none of those checks). `--timeout-min` takes 1 to 9999 with no leading zero (bash read `090` as octal: no limit).
+  Sending the prompt on stdin instead would remove the option channel and the size limit; it was not done, as it would
+  need its own live check of how `claude -p` reads stdin.
+- **The Claude credential follows the site's mode.** `site.yaml components.discobox.claude_credential` is `wif` (the
+  default) or `subscription` (ADR 26-11-02-001, amendment 2026-11-22). `discobox_up.sh` step 0g used to rewrite any
+  bound secret's refresh command to the WIF mint; it now uses the mode's script, checks only the subscription token's
+  shape (never printing it), and, before changing anything, refuses a secret whose refresh command is the other mode's
+  script and a second secret bound as `CLAUDE_CODE_OAUTH_TOKEN`. That refusal reads only bindings with that variable: a
+  second secret bound as another variable (`ANTHROPIC_API_KEY`), project-wide, or to a pool or a box is not refused by
+  step 0g, and is caught by the route lock only after the step's changes (`stack_up`'s check and every job's preflight
+  then fail). The sudo rule names only the mode's script.
+  `sub_token.sh` keeps gcloud's config in a fresh private directory (a fixed `/tmp` path could be planted by the box
+  user). Where the setup-token lives is a site value (`components.discobox.subscription_secret_ref`: project and
+  secret, validated like every site key); step 0g renders it into the root-owned copy of `sub_token.sh` (not writable
+  by the box user without sudo, which it has on GCE) and, before its own first change, refuses subscription mode without
+  it. The tree holds no site value: `tests/test_site_values.py` fails on a Discobox id of the real shape or a
+  `/Users/<name>` path anywhere in the tree, and, where a site file exists, on any of its identifying values (names,
+  project, address, commit identity, secret and pool ids, the secret ref). The gate runs in a box with no site file, so
+  there only the shape half runs: in a clean clone the lint checks only for a `sec_`/`pool_`/`prov_` id of 16
+  characters and a `/Users/<name>` path. The value half ran against the build box's own site file and passed.
+
+- **The pool's DNS is checked, by `stack_test` and before every Claude job.** `stack_lib.sh`'s `pool_dns_box` fetches a
+  public name through the proxy of a box of its own, allowed only that name, twice, a minute apart (`stack/GAPS.md`
+  G16). `stack_test (l)` runs it, and so does a Claude job after its clone and before its own box: a job refuses with
+  exit 12 when either fetch gets anything but a 200, so exit 12 means pool DNS or egress refusal (a failed lookup's 502,
+  the proxy's own 403 or 407, or no answer). This adds a box create and about 1.5 to 2 minutes to every Claude job, and
+  the check's box counts against the 6-box cap while it lives. The capacity figures below (6 in parallel, a backlog of
+  12) were measured on `bb9e26b`, before this box existed, and were not measured again; the DNS check's boxes and
+  fan-out boxes count against the same limits. The rule for host services (no TCP port while jobs run) is in the
+  README and G17; the preflight that enforces it is unchanged.
+
+How r2 was checked (all on the build box; nothing on the desk). r2 was built on the release and then rebased onto
+`192aba3`; the shas in this table before the final one are from before that rebase (private build history), and the
+rebase changed no file in `scripts/` or `stack/`.
+
+| check | result |
+|---|---|
+| Failing tests first | every fix round's tests were committed and run red before the fix: `tests/red/r2-probe-review.log` (5 review tests, of which one was green before any fix and was retargeted; then the blind-review, desk-review and DNS rounds) and `tests/red/claude_credential_mode.log` |
+| Suite, in a Discobox box (`tests/gate/suite.sh`) | `080ef6e`: 529 passed; `61328fb` and `62e8bcd`: 545 passed, 0 failed (with `bash -n` on every script, every Python file compiled, the route lock's self-test 11/11); `f446521` (the last code before the rebase): 554 passed, 0 failed. The rebased, frozen head: in the note after this table |
+| Suite on the build box's host (Python 3.13, gate profile) | `62e8bcd`: 543 passed, 2 failed; `f446521`: 552 passed, 2 failed. The 2 failures are `test_no_autostart`'s two `discobox_ensure` tests, which assume no real `discobox-server` runs under the test's user; on the host one does, so the script exits early. In a box they pass. The "19 failures on the desk" in `4e5af4a`'s note were the laptop; on the build box `4e5af4a` gives the same 2 host-only failures, 521 passed |
+| Tests that can fail (`tests/red/red_checks.py`, in a box) | `080ef6e`: 45 of 46 red; the miss (`cred-one-oauth-binding`, pinned by text only) was fixed with a test that runs the selector. `61328fb` and `62e8bcd`: 57 of 57 red; `f446521`: 62 of 62 red (the unmutated baseline 213 passed). The rebased head: in the note after this table |
+| Stateful property test (`tests/test_probe_sweep_property.py`, Hypothesis, gate profile) | check scripts make boxes and die (or their pid is reused), rm does not stick, the listing fails at any call, audits fail or are incomplete: every recorded box ends archived or recorded as LEAK, never silently dropped, and an unusable audit is reported. Red on the sweep before the fixes, green after |
+| Blind review | a fresh reviewer on `7dc8e3a..080ef6e` (7 findings: 4 fixed, 1 not a bug, 2 docs fixed), then one on each fix diff (`080ef6e..c5952e0`: 1 finding, fixed; `c5952e0..4bc2f27`: none; `4bc2f27..560ddec` (the DNS check): 3 fixed (a red row matched twice, a proxy's own 403 passed, a failed allow update ended the run with no verdict), 1 docs, 1 by design; `560ddec..61328fb`: 1 test strengthened, the rest below 60; `62e8bcd..37d6e6d` (comments, docs, one red row): comment-only confirmed; a test tightened (exactly one egress allow in (l)) and two wordings fixed in `64636d0`; `64636d0..fe78e35` (the check as a job preflight): 2 fixed (stack_test's sweep could outlive the lock and archive another job's box; the worker had no sweep of a failed create), README exit codes completed, a dead pool kept as exit 12 when its box also leaks; `fe78e35..602f6b6`: the cut-short box archived after the lock is released (a slow archive held other jobs' creates), the rest documented below; `602f6b6..dc3b310`: a red row added, two comments fixed; then, after the rebase, the whole of `192aba3..d5f1cf9`: 1 fixed (a fetch the box could not run read as a dead pool, exit 12 instead of 7), 4 documented here, 1 by design (this table's frozen-head note is filled in a docs-only commit after the rows run)) |
+| Desk review (code-review flow, scored; no CLAUDE.md, no pull requests, so those lenses had nothing to read) | `7dc8e3a..c5952e0`: two findings scored 80 or more, both fixed (the refusals ran after the sudo rule changed; a red row's pattern no longer matched). `c5952e0..62e8bcd`: none at 80 or more; the wording findings were fixed anyway (comments only) and a red row added |
+| Security scan (claude-security) | the plugin (0.12.0), changes `192aba3..beadb88` (62 commits, 27 files, 1,565 lines), high effort: 0 findings, verification verified, 9 of 9 researchers returned (4 lenses on each of 2 groups, plus one working outward from the changed lines). Run from a desk session on a clean clone pinned at `beadb88`. One deviation: the scan's git preflight ran without the prefix that hides the user's global git configuration (a local hook blocks it), so that configuration was readable to those git calls |
+| Live runs (r2 installed on the build box from `cc8899a`, 12/28) | `stack_up` converged (changed only the rendered `sub_token.sh` and its sudo rule); SIGKILLed `decoy_proof.sh` after its box was recorded: the next `job-sweep` saved the audit, archived the box and dropped the record; the Claude secret binding and the secret list were identical before and after `stack_up`; `stack_test` (a)-(j) and (l) passed, (k) did not (below); a Claude job through `disco_job.sh` passed its `dns` stage and finished with a clean audit |
+
+`b78b5e6` (on `192aba3`, frozen before the site-values round): the suite in a Discobox box 559 passed, 0 failed
+(`bash -n` clean, the route lock's self-test 11/11); the red checks 63 of 63 red (the unmutated baseline 216 passed);
+the suite on the host 557 passed, 2 failed (the two host-only tests above); the README walkthrough on a clean export
+(every path it names exists apart from the per-install `stack/site.yaml`, every script parses, the example site file
+loads, the route lock's self-test passes).
+
+The frozen head after the site-values round, `beadb88` (this commit after it changes only this file): the suite in a
+Discobox box passed (`== done PASS`; its count was not read before the build box was stopped); the suite on the host 572
+passed, 2 failed (the two host-only tests above); `tests/test_site_values.py` passed against the build box's own site
+file. The red checks' run log on `beadb88` reached `== done PASS` before the build box was stopped, but its per-row
+output (how many rows went red) was not read; read `~/scratch/r2-red-beadb88/out/shard-0/box/out/red.txt` first in the
+build box's next session, or rerun it. The last red run read in full is `b78b5e6` (63 of 63); `b87c021`'s also reached
+`== done PASS`, its rows likewise unread.
+
+Not covered for r2, and not to be read as covered:
+- **Live runs, 12/28, on the build box with r2 installed (from `cc8899a`, whose scripts are `beadb88`'s).** The red
+  checks' rows on `beadb88` were read first: 69 of 69 red, none stayed green. Then:
+  - `stack_up` in subscription mode, with `subscription_secret_ref` added to the site file, converged; it changed only
+    the rendered `sub_token.sh` (root-owned, mode 750) and its sudo rule, which now names only that script.
+  - `decoy_proof.sh` was SIGKILLed after its box was recorded in `~/scratch/_probes`; the next `job-sweep` run logged
+    "its script is gone; audited and archived", saved the box's audit beside the record (saved, not judged) and dropped
+    the record.
+  - `discobox secret bound --harness claude-code` and the secret list were identical before and after `stack_up`. A
+    second binding being refused was **not** run live (it would change a binding on the shared box); it is covered by
+    the step's tests only.
+  - `stack_test`: (a)-(j) and (l) passed ((l): http 200 on both fetches, 60 s apart). **(k) failed**: the canary's
+    Claude box was still provisioning (about 200 fetches, all answered) when its wait of about 10 minutes ran out; this
+    was the first Claude box after a fresh boot, with a cold cache. The canary rerun alone passed in 10 s. r2 does not
+    change the canary's wait. Recorded as a known limit (G18), with no code change in this release.
+  - A Claude job through `disco_job.sh` passed every stage, `dns` included (about 90 s: two fetches 60 s apart); its
+    audit: 22 requests, none blocked, only the expected hosts.
+  - Not run live: `stack_test` and a Claude job on a pool whose DNS is down or whose proxy refuses (the refusal path,
+    exit 12); that path is tested against a fake Discobox and a fake resolver only.
+  - The fix round after these runs (`disco_job.sh`'s launch checks above, and these docs) was checked by the suite and
+    the red checks in a box (below) and the desk review; it is re-checked live when the release is shipped.
+- (l) fetches plain http only and reads only the status: a pool that broke https tunnels but still answered plain http
+  would pass it (on 12/27 both failed together), and a 200 from something other than example.com would too.
+- Step 0g's mode handling is tested through `claude_cred.sh` and `stack_site.py`, which run; the step itself in
+  `discobox_up.sh` is pinned by tests that read its text, not by running it.
+- No soak, load test, install from nothing or mutation testing ran on r2; the figures in the sections below are from
+  `bb9e26b` and earlier.
+- A probe record names the script's pid and its start time, so a reused pid is not taken for the script. A record
+  written before this change (no start time) falls back to the pid alone. `probe_reg` truncates the record before it
+  writes it; a sweep that reads it in that instant takes the script for dead and archives a running check's box, which
+  fails that check (no box is left live). A box is recorded only once its create returns an id: a SIGKILL between the
+  create and the record (or during a create cut short) leaves that box unrecorded, for the orphaned-box listing by hand:
+  a SIGKILL, an OOM kill or a reboot in that window means the box is not swept.
+- A signal sent to the whole process group (not just the script or worker) while the pool DNS check's box is being
+  created can leave that box unrecorded: the check runs in a subshell, which takes the signal's default action before it
+  records or sweeps, and nothing else finds a box named `<job>-dns` or `stack-dns-*`. A signal to the script alone is
+  fine (it waits for the check, which archives its box). The check's sweep of a cut-short create also assumes Discobox
+  lists a box as soon as the create starts; that was not verified.
+- The probe pass archives a box whose audit failed or came back incomplete rather than retrying it on a later sweep: the
+  box is reported unaudited and the sweep exits 1, but that box's audit is lost (for example to a server restart in
+  that minute). The check scripts' own runs report their audits separately.
+- The site-value lint matches identifying values (and `refuse_patterns` entries) as substrings, with no length floor: a
+  site whose name or secret is a very short or common word would fail it on ordinary text. It does not look for
+  `/home/<name>` paths (the tests use generic ones), the box user's name, or anything in git history: r2's own history before this round names site values, so it must be squashed (and checked
+  with `git log -S`) before it is published. Step 0g's error for an unreadable setup-token prints the site's project and
+  secret; a pasted log would carry them. A failed render can leave its 0600 temp file in `/tmp`.
+- `wif-refresh.timer` refreshes the site's `claude_secret` in either mode; a refresh of the subscription secret through
+  `sub_token.sh` is not tested here. The worker's preflight messages and comments still speak of WIF only ("WIF token
+  refresh failed", a 10-minute token); in subscription mode the same checks run against a 1-hour token.
+- The pool DNS check's own box (a credential-free shell box, deny-by-default apart from `example.com`) is archived
+  without an audit, so "every box is audited and archived on every path" does not hold for it; job_sweep audits it only
+  if the script or worker died first. The canary's box is likewise not audited, as before r2.
+- The canary, `stack_test` and the decoy proof still archive a cut-short create's box while holding the box-cap lock
+  (as before r2; only `pool_dns_box` now archives after releasing it), so on a slow server their cleanup can hold other
+  jobs' creates for a long time.
 
 ## The soak
 
@@ -100,7 +239,7 @@ failing tests first, four new red checks and a blind review of the fix, whose tw
 The final code (`ed729f7`) had one more fresh whole-tree review on 2026-11-23, by a reviewer told only the invariants.
 It approved: no defect at medium or above, no lock left held, no box left running on any exit path, no way for a
 credential to reach a sandbox. Its four low findings were three docs that overstated (the backlog line and the idle
-window, corrected here; `stack/DESIGN.md`'s Discobox row and invariant range, listed under *Known limits*) and the fan-out preflight gap listed under
+window, corrected here; `stack/DESIGN.md`'s Discobox row and invariant range, corrected in r2) and the fan-out preflight gap listed under
 *Known limits*.
 
 ## The server that replaced itself
@@ -187,8 +326,25 @@ On the published code (`scripts/` and `stack/` byte-identical to `7dc8e3a`):
 
 ## Known limits
 
-- `stack/DESIGN.md` is behind the code in two places: Discobox is installed by `stack_up.sh` step 0 (`discobox_up.sh`,
-  pinned version, sha256 checked), not by hand, and `stack_test` checks invariants (a)-(k), not (a)-(i).
+- `lid_run.sh`'s `host.refuse_patterns` is matched only against the literal command text it sends. A repo URL, `--allow`
+  hosts, and the contents of a prompt, setup or fan-out command file travel inside an encoded archive or on stdin and
+  are not checked.
+- Two `stack_up` runs at once are not locked against each other: step 0g could create and bind two Claude secrets, and
+  the route lock reports that only afterwards (every job then refuses until one is unbound by hand). Run one at a time.
+- The host-listener check runs once, at a job's preflight (and in `stack_test` (j)); it covers TCP only, and matches a
+  listener to Discobox, passt or ToolHive by process name. A listener opened after the preflight, a UDP one, or one
+  whose process takes an expected name is not caught.
+- The listener check and the IPv4 firewall cover loopback, wildcards and the host's own address. A listener on another
+  local IPv4 address (a docker bridge or a VPN interface, which a stock single-NIC build box doesn't have) is neither
+  refused at preflight nor firewalled from the box user; the IPv6 chain has a catch-all for local addresses, the IPv4
+  chain does not.
+- When step 0g refuses, `stack_up` does not stop: it installs the rest, runs the Claude canary (`claude --version` in a
+  fresh box, with the bindings as they are) and reports the failed route lock at its end.
+- `--env` refuses credential-looking names and `CLAUDE_*`/`EPI_*` names, but not the names bash reads at startup
+  (`SHELLOPTS`, `PS4`, `BASH_ENV` and the like). Such a name changes the worker's shell commands inside the box (for
+  example, it could fake the job's DONE poll); the box already runs at the agent's trust, and the operator chooses the
+  names.
+
 - A fan-out job's preflight refuses a secret binding on the `shell` harness or project-wide, but not one scoped to a
   pool or a box; the Claude jobs' route lock refuses those. A sandbox still holds only the placeholder, egress is
   deny-by-default and the audit fails the job on any exchange.
@@ -201,6 +357,14 @@ On the published code (`scripts/` and `stack/` byte-identical to `7dc8e3a`):
   without checking again. A launch that connects in that gap, on the 4th idle run, is cut off; a job whose worker had started is closed as failed
   after the next boot (exit 98, then the orphaned-job sweep); a launch cut before its worker started leaves no run log, and
   only the desk's launch output (no `started` line) shows it.
+- **Every Claude box can reach the tools gateway, not only `--tools` jobs.** A Claude job launched without `--tools`
+  on the installed r2 got HTTP 406 from the gateway's `/mcp` (12/29): the firewall admits the gateway port from the
+  host's own address, every box's traffic leaves through Discobox's proxy from that address, and Claude boxes run on
+  Discobox's default egress. Any Claude job could therefore call the gateway's read tools with the site's GitHub token
+  (the token itself stays in ToolHive's container). The gateway's log back to its first start shows no tool call
+  other than `stack_test`'s. On the build box the gateway unit is stopped and disabled until the fix (deny the host
+  address on the Claude harness, allow it per job with `--tools`, red test first); `stack_test` (b) and (d) fail while
+  it is off.
 - Claude jobs run on Discobox's default egress. lid adds no rule for private address ranges, and the Claude-job audit
   fails a job only on tool-connector traffic or a metadata-server answer, so a request from a box to another private
   address would be logged as allowed. Whether such a route exists depends on Discobox's defaults and the site's network
@@ -232,8 +396,22 @@ On the published code (`scripts/` and `stack/` byte-identical to `7dc8e3a`):
   outside that unit could still send between the audit and the archive. The credential route lock still holds then.
 - A host shutdown is read from `/run/nologin` or the system state; a job that finishes during a scheduled shutdown that
   is later cancelled is left for the sweep, which closes it as failed.
-- If the decoy proof is SIGKILLed, its temporary firewall rule (the sandbox user to one host port) stays until the next
-  firewall restart or reboot.
+- If the decoy proof is SIGKILLed, its sink on the host address and its temporary firewall rule (the sandbox user to that
+  one port) stay until the next `job-sweep` run (within 5 minutes), which stops the sink and deletes the rule from the
+  record the script wrote before making either; a rule it cannot confirm gone stays recorded and fails the sweep. The
+  sink is sent TERM and not waited for. In that window, and for the whole of any decoy proof run, a job's preflight
+  and `stack_test` (j) refuse, since the sink is a listener on the host address (by design: the rule opens that port
+  to the box user).
+- Whole-tree review of `68e7c96`, recorded and not changed:
+  - Finding a box by its source path (a create cut short) compares the job's logical path with what Discobox records;
+    they differ only if `~/scratch` is a symlink, which it is not on the build box.
+  - A box missing from a listing is taken as archived (a probe record is then dropped). Right after a boot, a listing
+    that leaves out an unavailable pool's boxes could drop the record of a box that is still live.
+  - Two `stack_ship` runs at once race on `~/stack/repo.new`; one desk ships at a time.
+  - Smaller: `disco_job.sh` caps itself at 6 live boxes (a constant), not at `pool.max_boxes` as the other creators do;
+    `job_sweep` tells a fan job by the substring `SHARDS=` in its `job.conf`; the workers set `XDG_RUNTIME_DIR` to
+    `/run/user/1000` (the box user's uid on the build box); deadlines are wall-clock times, so a clock stepped back
+    lengthens them.
 - If the IPv6 firewall cannot load, `stack_up` stops at that step without saying so (jobs refuse to start, because the
   firewall is inactive).
 - A Claude job whose box will not archive after a successful export reports the leak as `export exit 3 (unexpected)`;

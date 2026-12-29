@@ -25,3 +25,29 @@ The build box gets its Claude credential through WIF, and no static key exists a
 - **New secrets need a standing grant before a sandbox can use them.** Without one, the sandbox's request sits `pending` and the API call goes out unauthenticated (401). This is a Discobox default that is easy to miss.
 - **The credits cover API-mode traffic only.** Interactive Claude Code requests carry a subscription-client beta header, and the API refuses them with "credit balance too low". That forced the driver change recorded in 26-11-02-002.
 - **The design is general.** Any GCP-hosted worker of ours (Cloud Run entities included) can authenticate the same way: add one federation rule per service account, never a shared key.
+
+## Amendment, 2026-11-22: box jobs moved back to the subscription credential
+
+- **Why.** The plan's monthly API credits ran out on 11/22 at ~04:20Z, and every Claude job then failed with `"api_error_status":400 ... "Credit balance is too low"`. The owner's ruling: *"now we will need to use just the claude code account rather than the credits"*.
+- **What changed on the build box.**
+  - A new Discobox token secret, the subscription secret ("Claude subscription (setup-token)"), with a 1 h TTL, format `sk-ant-oat01-{base64url:95}`, and routed **only** to `api.anthropic.com`, so the route lock (ADR 26-11-10-001) still holds.
+  - Its refresh command, `sudo -n -u epi-wif /usr/local/libexec/epistemic/sub_token.sh` (root:epi-wif 0750), reads the owner's 1-year setup-token from Secret Manager `<project>/<secret>` (gcloud's config in a fresh private dir; see below). Nothing is stored on disk by lid. The project and secret are site values (`site.yaml components.discobox.subscription_secret_ref`), rendered by step 0g into the root-owned copy (not writable by the box user without sudo, which the box user has on GCE); the repo's copy carries placeholders and refuses to run.
+  - The claude-code harness's `CLAUDE_CODE_OAUTH_TOKEN` is unbound from the WIF secret and bound to the subscription secret. The WIF secret and its refresh timer stay in place for when credits return.
+  - `site.yaml` `components.discobox.claude_secret` now names the new secret.
+- **Limits that come with it.**
+  - This is the personal subscription, so jobs run headless `claude -p`, at most 2-3 in parallel.
+  - No soaks or lid-gate reruns on it, and 429s are watched.
+  - Going back to WIF is the reverse rebind, and the edit to site.yaml.
+- **Known gap, fixed 2026-11-23.** `discobox_up.sh` step 0g used to rewrite the bound secret's refresh command to the WIF mint, so `stack_up` would have pointed the subscription secret at the credits route. The step now follows `site.yaml components.discobox.claude_credential` (`wif`, the default, or `subscription`, through `scripts/lid/claude_cred.sh`):
+  - it installs `scripts/lid/sub_token.sh` (root:epi-wif 0750);
+  - it checks only the token's shape, never printing it;
+  - it creates a missing subscription secret with a 1 h TTL;
+  - it refuses to run when a different secret is already bound as `CLAUDE_CODE_OAUTH_TOKEN`;
+  - it refuses, before changing anything, a secret whose refresh command is the other mode's script (for example a
+    `claude_secret` naming the subscription secret while `claude_credential` is unset, so `wif`);
+  - the sudo rule names only the mode's script, so in `wif` mode the box user cannot ask for the setup-token.
+
+  A blind review of r2 found that `sub_token.sh` kept gcloud's config at the fixed `/tmp/epi-wif-gcloud` (the box user
+  could create it first and redirect gcloud); it now uses a fresh `mktemp -d` dir, removed on exit.
+
+  The WIF env file is required only in `wif` mode. Tests: `tests/test_claude_credential_mode.py`; red first: `tests/red/claude_credential_mode.log`.

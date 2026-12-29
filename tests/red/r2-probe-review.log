@@ -1,0 +1,110 @@
+Red first: the review tests of 04a613c, run on the build box (Python 3.13.18, pytest 8.4.2) before any fix.
+
+== f6b8019 (the five tests as the reviewer wrote them), tests/test_probe_boxes.py -k <the five>
+FAILED test_a_box_found_after_a_cut_short_create_is_recorded_before_its_archive  (AssertionError: scripts/lid/decoy_proof.sh)
+FAILED test_a_probe_box_whose_audit_fails_is_archived_and_reported_unaudited     (KeyError: 'unaudited')
+FAILED test_an_incomplete_saved_audit_is_unaudited                               (KeyError: 'unaudited')
+PASSED test_one_probe_box_failing_does_not_stop_the_others_or_the_log            <- green before any fix: rm errors were
+                                                                                    already swallowed per try; retargeted
+FAILED test_main_runs_the_probe_pass_even_when_the_job_pass_fails_and_reports_it (assert (1 == 1 and []): probe pass skipped)
+4 failed, 1 passed, 7 deselected
+
+== e620d72 (test 4 retargeted at a listing that fails mid-confirmation; exact-result test gains 'unaudited'), whole file
+FAILED test_the_sweep_archives_a_probe_box_whose_script_is_gone                  (result has no 'unaudited' key)
+FAILED test_a_box_found_after_a_cut_short_create_is_recorded_before_its_archive  (AssertionError: scripts/lid/decoy_proof.sh)
+FAILED test_a_probe_box_whose_audit_fails_is_archived_and_reported_unaudited     (KeyError: 'unaudited')
+FAILED test_an_incomplete_saved_audit_is_unaudited                               (KeyError: 'unaudited')
+FAILED test_one_probe_box_failing_does_not_stop_the_others_or_the_log            (RuntimeError: discobox ls failed, raised
+                                                                                    out of sweep_probes: sbx_b and the log skipped)
+FAILED test_main_runs_the_probe_pass_even_when_the_job_pass_fails_and_reports_it (assert (1 == 1 and []))
+6 failed, 6 passed
+
+== 1b4fe99 (failing-first tests from the blind review of 080ef6e), credential-mode + probe tests + property test
+FAILED test_sub_token_keeps_gcloud_config_in_a_private_dir        ('/tmp/epi-wif-gcloud' in sub_token.sh)
+FAILED test_the_other_mode_script_is_named                        (KeyError: 'OTHER')
+FAILED test_step_0g_refuses_a_secret_that_refreshes_from_the_other_mode_and_checks_before_changing_it
+FAILED test_the_sudo_rule_allows_only_the_modes_script
+FAILED test_probe_reg_records_the_scripts_start_time              (IndexError: no third field)
+FAILED test_a_reused_pid_does_not_hide_a_dead_scripts_box         (assert [] == ['sbx_dead'])
+FAILED TestProbeSweep::runTest                                    (a REUSED-pid box was skipped)
+PASSED test_a_second_oauth_binding_is_found                       (the selector already worked: envVar is a real field
+                                                                   of the binding listing; the test makes its red row bite)
+7 failed, 21 passed
+
+== green after the fixes (f756bc2, ab92c96, cc3d79d): same files plus tests/test_job_sweep.py, 59 passed
+
+== 98aae54 (desk review of c5952e0): refusals before any host change; stack_test records before dropping its guard
+FAILED test_step_0g_refuses_a_secret_that_refreshes_from_the_other_mode_and_checks_before_changing_it
+FAILED test_a_created_box_is_recorded_before_the_create_guard_is_dropped  (AssertionError: scripts/lid/stack_test.sh)
+2 failed, 26 passed; green after 08ac337 and 2f6664f
+
+== 1b47aab (pool DNS check, stack_test (l)): tests/test_pool_dns.py
+4 failed (AttributeError: no pool_dns in stack_lib.sh; no (l) in stack_test.sh)
+== 18e2d55 working tree before 876a66a (two lookups a minute apart)
+FAILED test_a_lookup_that_fails_on_the_second_try_fails
+FAILED test_the_two_lookups_are_a_minute_apart_by_default
+2 failed, 4 passed; green after 876a66a (with test_claude_canary, test_regressions, test_box_ceiling, test_probe_boxes:
+168 passed)
+
+== 1b47aab..64636d0 blind-review rounds of the DNS check: 2 red (a proxy's own 403/407/301 passed; a failed allow update
+had no verdict), green after 61328fb
+
+== f6680f6 (the check as a job preflight, pool_dns_box shared by stack_test (l) and disco_job.sh's worker)
+9 failed (no pool_dns_box; the worker has no dns stage, no exit 12, does not ship stack_lib.sh; README has no exit 12)
+green after 4f2455b (test corrections: the fake's update branch exited 1, two anchors hit a comment) and 4e0dedb:
+full suite on the host 534 passed, 2 failed (the two host-only discobox_ensure tests)
+
+== site values out of the repo (failing-first commit before the fix): test_claude_credential_mode.py + test_site_values.py
+6 failed (sub_token.sh hardcoded its project and secret and had no placeholders; step 0g had no subscription_secret_ref;
+stack_site refused the new key; the tree held two Discobox secret ids and a personal home path); green after the fix,
+and test_site_values also passes when pointed at the build box's real site file (LID_SITE_YAML)
+
+== test gaps from an economy-lens probe of 192aba3..68e7c96 (build box host, Python 3.13): each mutant planted by
+tests/red/red_checks.py in a temp copy, first against the tests as they were, then with the new tests
+before (11 rows, baseline 60 passed): every row GREEN - GUARD NOT TESTED
+  cred-ttl-per-mode (subscription TTL 1h -> 5m)                  26 passed
+  cred-subscription-secret-name (SN -> the WIF name lookup)       26 passed
+  cred-wif-ids-only-in-wif-mode (the [ "$MODE" = wif ] guard cut) 26 passed
+  cred-token-shape-refused (|| die -> || true)                     26 passed
+  cred-token-shape-length ({60,} -> {0,})                          26 passed
+  sub-token-config-removed (its EXIT trap cut)                     26 passed
+  probe-records-only (fullmatch sbx_\w+ -> startswith sbx_)        15 passed
+  probe-leak-fails-run (probes leaked cut from main's exit)        15 passed
+  probe-error-fails-run (probes error cut from main's exit)        15 passed
+  probe-dropped-record-not-a-leak (dropped cut from the handler)   15 passed
+  job-dns-stage-box-cap (the dns stage's cap check cut)            19 passed
+after (baseline 76 passed): all 11 RED (1 failed each); unmutated GREEN
+
+== --inline-prompt (28b4415, failing first): tests/test_disco_job_launch.py 4 failed, 1 passed (the default-off case);
+green after b4dce60 (5 passed); red rows inline-prompt-branch, inline-prompt-size-cap: RED
+
+== whole-tree review of 68e7c96, failing first (build box host)
+d6b1558 step 0g allowlist: 3 failed (an empty, a static and a custom refresh command were rewritten), 41 passed;
+  green after aa978a7 (44 passed); red rows cred-refresh-allowlist, cred-cross-mode-die: RED
+172e1fc incomplete audits: 3 failed ((e) with unavailable pools, (e) truncated, the decoy with unavailable pools);
+  green after 2cae2b7; red rows stack-test-e-incomplete, decoy-verdict-incomplete: RED
+f586aaf decoy leftovers and the host-address listener: 9 failed (no sweep_decoys, no record in decoy_proof.sh, no
+  host-address check, callers pass no address); green after 1294836 and d0c6e24^; red rows decoy-sweep-deletes-rule,
+  decoy-sweep-stops-sink, decoy-sweep-confirms-from-listing (GREEN on first run: the fake /proc was missing, so the
+  sweep failed for another reason; RED after the test correction 0b4bd40), decoy-leftover-fails-run,
+  decoy-records-its-leftovers, listener-host-address, listener-host-address-job: RED
+5575172 --env as JSON: 3 failed (cafe-accent and naive-apostrophe values under LC_ALL=C; req.py's status unchecked);
+  green after d67ee89; red rows job-envs-as-json, job-req-checked: RED
+host suite on the build box after all of the above: 614 passed, 2 failed (the two host-only discobox_ensure tests)
+
+== desk review of 3156b26..61fc8d2 (no finding scored 80; the leading-dash prompt, scored 50, fixed anyway)
+88ccc8a: 2 failed (a prompt starting '---' or '- ' was accepted), 17 passed; green after the fix (28 passed with the
+  decoy tests); red row inline-prompt-no-leading-dash: RED
+
+== launch-check round (review of 89a7f84: --env EPI_*, NUL byte, octal minutes)
+b65cb85: 6 failed (--env EPI_INLINE_PROMPT=1, epi_inline_prompt and EPI_OTHER accepted; the box env turned inline mode on;
+  the flag rode in the box env, not job.conf), 18 passed; green after ed280b4 (24 passed); red rows job-env-refuses-epi,
+  inline-from-the-flag-only: RED
+028c862: 3 failed (a NUL first, mid or last byte accepted), 24 passed; green after 9f9dc38 (27 passed); red row
+  inline-prompt-no-nul: RED
+52c4be0: 4 failed (090, 0180, 0 and 10000 accepted), 32 passed; green after 9034d89 (36 passed); red row
+  job-timeout-decimal: RED
+desk review of 89a7f84..eecc456: none scored 80; GAPS G16's stale line fixed and red row inline-flag-reaches-the-agent
+  added in 2d31b49
+2d31b49 in Discobox boxes: suite 652 passed (route lock self-test 11/11), ~/scratch/r2-suite-2d31b49; red checks 100 of
+  100 RED (baseline 309 passed), ~/scratch/r2-red-2d31b49; both audits clean

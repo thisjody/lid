@@ -25,8 +25,10 @@ HOST_KEYS = {
     'commit_email': r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}',
 }
 REFUSE_PATTERN = r'[A-Za-z0-9._-]{3,64}'
-DISCOBOX_KEYS = {'claude_secret': r'sec_[a-z0-9]{16}'}
+DISCOBOX_KEYS = {'claude_secret': r'sec_[a-z0-9]{16}', 'claude_credential': r'(wif|subscription)'}
 POOL_KEYS = {'id': r'pool_[a-z0-9]{16}', 'provider': r'prov_[a-z0-9]{16}'}
+# where the subscription setup-token lives (claude_credential: subscription): a GCP project id and a Secret Manager id
+SUBREF_KEYS = {'project': HOST_KEYS['project'], 'secret': r'[A-Za-z0-9_-]{1,255}'}
 
 
 def _check(where, value, rx):
@@ -50,13 +52,15 @@ def _site(s):
     comps = s.get('components') or {}
     for n, v in comps.items():
         if n != 'discobox' or not isinstance(v, dict):
-            sys.exit(f'site.yaml components.{n}: only components.discobox (pool ids, claude_secret) is a site key')
+            sys.exit(f'site.yaml components.{n}: only components.discobox (pool ids, claude_secret, claude_credential, '
+                     'subscription_secret_ref) is a site key')
         for k, x in v.items():
-            if k == 'pool' and isinstance(x, dict):
+            if k in ('pool', 'subscription_secret_ref') and isinstance(x, dict):
+                keys = POOL_KEYS if k == 'pool' else SUBREF_KEYS
                 for pk, px in x.items():
-                    if pk not in POOL_KEYS:
-                        sys.exit(f'site.yaml components.discobox.pool.{pk}: not a site key')
-                    _check(f'components.discobox.pool.{pk}', px, POOL_KEYS[pk])
+                    if pk not in keys:
+                        sys.exit(f'site.yaml components.discobox.{k}.{pk}: not a site key')
+                    _check(f'components.discobox.{k}.{pk}', px, keys[pk])
             elif k in DISCOBOX_KEYS:
                 _check(f'components.discobox.{k}', x, DISCOBOX_KEYS[k])
             else:

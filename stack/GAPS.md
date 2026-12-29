@@ -57,3 +57,52 @@ G1–G7 came from the first Discobox gate runs (mutation testing of a Python pro
 - **Found on both versions and fixed in our drivers:**
   - `discobox rm` can return 0 and leave a fan box running in state `failed`: a leaked VM that also keeps the host from idling. `worker.sh` now confirms the archive from the listing and retries; a box never archived fails the job as `leak-<id>`. It was seen once on the next run: archived on try 2.
   - `disco_job.sh` waited only ~3 min for a box shell; with several boxes provisioning at once that is too short (11/10 dbx19-dry2, 11/17 fin-par2). It now waits 10 min.
+
+### G16. The pool's DNS forwarder stops forwarding, and agent boxes then never come up (found 2026-12-27; cause unknown)
+- **What happened:** on 12/27 at about 19:25Z, after a burst of 8 deny-by-default fan boxes, passt (the pool VM's network and DNS forwarder; 2025_09_19 in Discobox v0.19.1) stopped forwarding the pool's DNS. Every fetch through a box's egress proxy then got 502 (`lookup ... on 127.0.0.11:53: server misbehaving`): the claude-code harness's node install failed and agent boxes never came up. Shell boxes were unaffected, the host's own DNS was fine, and a pool lookup never reached the host's network.
+- **Fix that day:** restarting the server, the pool VM and passt through the boot path.
+- **It came back:** the failure recurred at 20:12:50Z, about 2.5 minutes after a fresh pool start, with no fan burst. At about 20:30Z a box allowed only `example.com`, `api.github.com` and `api.anthropic.com` got 502 from its proxy for all three (plain http answered 502 after ~7 s; https hung after CONNECT).
+- **Cause:** unknown. Both failures on 12/27 came within minutes of another project's rootless podman stack starting on the host (netavark over slirp4netns, its own podman network), but a third start of that stack (21:24-21:25Z) did not break it, so that is two observations near stack starts, not a reproduced trigger. With the stack down, 16 of 16 DNS checks held over 15 minutes. Nothing was found binding in the host's network namespace and no NAT or conntrack state was left behind; passt simply stopped receiving the guest's DNS, and it stayed dead until the pool restarted.
+- **Recovery:** restart the pool through the boot path, then rerun `stack_test`.
+- **Detection:** `stack_lib.sh`'s `pool_dns_box` makes one shell box, deny-by-default and allowed only `example.com`, and fetches `http://example.com/` through its proxy twice, 60 s apart; both must get HTTP 200 (a proxy's 502, or its 403/407 refusal, fails; the body is not checked). `stack_test (l)` runs it, and so does every Claude job's preflight, before the job's own box is made: a job refuses with exit 12 on any answer but a 200 (pool DNS or egress refusal). Both ran live on a healthy pool on 12/28; neither has run against a broken one (see `VERIFICATION.md`).
+- **Operational note:** tell the lid desk before starting a rootless podman stack with its own network on the build box.
+- **Fix needed:** the cause, or a supported way to restart the forwarder alone.
+
+### G17. Host services must not publish TCP ports while box jobs run
+- **Rule:** while box jobs run, nothing else on the build box may listen on a TCP port above 1023 on loopback or on every address. Use a unix socket, or stop the service first.
+- **Why:** sandboxes reach the host's high loopback ports through passt, so such a port is open to every job.
+- **Enforced:** both job drivers' preflight (`disco_job.sh`, and `disco_fan.sh` through `worker.sh`) refuses to start with exit 4, "unexpected host listener(s) a box could reach", when any such listener belongs to anything but Discobox, passt or ToolHive (or systemd-resolved on 5355). The check is `scripts/lid/loopback_listeners.py`; `stack_test (j)` runs the same check. The same check also refuses any listener on the host address (`host.internal_ip`) other than the gateway's port, whoever owns it (a decoy proof's sink left by a SIGKILL was one, whole-tree review of `68e7c96`).
+- **Seen 12/27:** a Postgres container another project ran under podman on `127.0.0.1:55439` stopped jobs this way, and later that day another podman stack's published ports (`rootlessport`, on every address) refused a fan job at preflight.
+- **Open:** the rule is kept by hand, in scheduling with the other projects on the host; nothing stops a host service from starting while a job is already running (the check runs at preflight only).
+
+### G18. The first Claude box after a fresh boot can take longer to provision than the canary waits
+- **Seen 12/28:** right after the build box booted, `stack_test` (k) failed with "shell never came up". The canary's
+  Claude box was still provisioning (about 200 fetches through its proxy, all answered) when the canary's wait of about
+  10 minutes ran out. Run again on its own a few minutes later, the canary passed in 10 s.
+- **Why:** a fresh pool downloads the harness's features (Node, Claude Code, apt sources) the first time; later boxes
+  reuse the cache. The wait was sized for a warm pool.
+- **Effect:** `stack_test` (k) can fail once after a boot even though the pool is healthy. It is a check only; nothing
+  else waits on it.
+- **Fix needed:** warm the pool after boot (one canary run at boot), or let (k) wait longer on a first run.
+
+### G19. After a reboot, archived boxes can list as `failed` for a few minutes and count against the box cap
+- **Seen 12/28:** after the build box rebooted, 36 boxes that had been archived listed as `failed` for a few minutes,
+  until Discobox and `job-sweep` cleared them (about 2 minutes).
+- **Why it matters:** the job drivers' idle predicate counts a `failed` box as live, so a job launched in that window
+  can refuse with "N boxes already live" (exit 5) although nothing is running.
+- **Workaround:** wait a few minutes after a boot, then relaunch.
+- **Fix needed:** let the predicate tell a box that is failing now from one archived before the reboot, or wait for the
+  listing to settle at boot before jobs are accepted.
+
+### G20. Every Claude box can reach the tools gateway; the gateway is off on the build box until it is fixed (found 2026-12-29)
+- **Seen 12/29:** a Claude job launched without `--tools` got HTTP 406 from `http://<host.internal_ip>:18800/mcp`. The
+  firewall admits the gateway port from the host's own address, every box's traffic leaves Discobox's proxy from that
+  address as the same user, and Claude boxes run on Discobox's default egress, which allows it.
+- **Why it matters:** any Claude job could call the gateway's read tools with the site's GitHub token (the token stays
+  in ToolHive's container). The gateway's log back to its first start shows only `stack_test`'s calls.
+- **Workaround in force:** `epistemic-agw.service` is stopped and disabled on the build box. **Do not run `stack_up`
+  until the fix lands: it re-enables the unit.** While it is off, `stack_test` (b) and (d) fail; that is expected, not a
+  regression. `--tools gateway` jobs cannot run.
+- **Fix needed:** deny the host address on the claude-code harness's egress and allow it per job only with `--tools`
+  (check that Discobox's policy can deny one address under its default), red test first; then re-enable the unit and
+  rerun `stack_test`.

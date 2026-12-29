@@ -673,10 +673,11 @@ def test_box_cap_is_atomic():
     s = _src('scripts', 'monitor', 'disco_job.sh')
     pre = _between(s, 'log "== $stage $(date -u +%T)"', 'stage preflight clone')
     assert 'boxes already live' not in pre, 'the cap check moved out of preflight'
-    box = _between(s, 'stage clone box', 'stage box setup')
+    box = _between(s, 'stage dns box', 'stage box setup')   # (the pool DNS stage before it takes the lock the same way)
     assert 'flock' in box and box.index('flock') < box.index('boxes already live') < box.index('discobox --auto-start-server=false new --from-json')
     assert 'flock -u 9' in box and box.index('discobox --auto-start-server=false new --from-json') < box.index('flock -u 9')
-    assert re.search(r"[\"']archived[\"'], [\"']deleted[\"']", box) and 'awk' not in box   # the idle predicate
+    count = s[s.index('live_boxes(){'):s.index('exec 9>>"$HOME/scratch/.box-cap.lock"')]
+    assert 'live=$(live_boxes)' in box and re.search(r"[\"']archived[\"'], [\"']deleted[\"']", count) and 'awk' not in count   # the idle predicate
 
 
 # a Claude job whose box stops answering fails within minutes, not at its timeout.
@@ -705,7 +706,7 @@ def test_cap_lock_released_in_cleanup_and_create_bounded():
     s = _src('scripts', 'monitor', 'disco_job.sh')
     fin = s[s.index('finish(){ rc=$?;'):]
     assert 'flock -u 9' in fin.split('\n')[0] + fin.split('\n')[1] + fin.split('\n')[2], 'released at the top of finish'
-    box = _between(s, 'stage clone box', 'stage box setup')
+    box = _between(s, 'stage dns box', 'stage box setup')
     assert re.search(r'timeout (?:-k \d+ )?(\d+) discobox --auto-start-server=false new', box) and int(re.search(r'timeout (?:-k \d+ )?(\d+) discobox --auto-start-server=false new', box).group(1)) < 1800
 
 
@@ -739,7 +740,8 @@ def test_shutdown_check_behaviour_without_dbus(tmp_path):
 
 # the cap count treats stopped boxes as not live, as the idle check does.
 def test_cap_count_matches_the_idle_predicate():
-    box = _between(_src('scripts', 'monitor', 'disco_job.sh'), 'stage clone box', 'stage box setup')
+    s = _src('scripts', 'monitor', 'disco_job.sh')
+    box = s[s.index('live_boxes(){'):s.index('stage box setup')]   # the one count both the DNS and the box stage use
     assert 'runtimeState' in box and 'stopped' in box   # exactly the idle predicate
 
 
@@ -809,7 +811,8 @@ def test_shutdown_check_boot_states(tmp_path):
 
 
 def test_cap_predicate_is_exactly_the_idle_one():
-    box = _between(_src('scripts', 'monitor', 'disco_job.sh'), 'stage clone box', 'stage box setup')
+    s = _src('scripts', 'monitor', 'disco_job.sh')
+    box = s[s.index('live_boxes(){'):s.index('stage box setup')]
     assert '"error"' not in box and "'error'" not in box
 
 
@@ -830,7 +833,7 @@ def test_req_pins_the_claude_harness(tmp_path):
     req = s[s.index("cat > \"$T/req.py\" <<'PY'") + len("cat > \"$T/req.py\" <<'PY'\n"):]
     req = req[:req.index('\nPY\n')]
     (tmp_path / 'req.py').write_text(req)
-    (tmp_path / 'job.conf').write_text('JOB=x\nENVS=(A=1 )\n')
+    (tmp_path / 'envs.json').write_text('["A=1"]\n')
     out = subprocess.run([sys.executable, '-I', str(tmp_path / 'req.py')], capture_output=True, text=True, cwd=tmp_path)
     d = json.loads(out.stdout)
     assert d['harness'] == 'claude-code' and 'A=1' in d['env']

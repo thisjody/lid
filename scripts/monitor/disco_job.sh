@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: scripts/monitor/disco_job.sh <job> <repo-https-url> <git-ref> <prompt-file> [--env K=V]... [--allow host,host] [--setup file] [--timeout-min N] [--tools gateway]
+# Usage: scripts/monitor/disco_job.sh <job> <repo-https-url> <git-ref> <prompt-file> [--env K=V]... [--allow host,host] [--setup file] [--timeout-min N] [--tools gateway] [--src-tar FILE] [--inline-prompt]
 # One Discobox job on the build box, launched from the desk (lid_run.sh only; the site's own box, host.name). Returns once the job is
 # running under nohup on the lid; watch it with boxwatch.sh. On the lid: clones to ~/scratch/<job>/src, starts a locked box (up to
 # MAXBOX in parallel), runs --setup in the box, runs the prompt headless, finishes when the agent writes /tmp/job/DONE, exports commits to ~/scratch/<job>/out/patches,
@@ -17,19 +17,27 @@
 # --src-tar FILE (opt-in, for a private repo): REPO must be the word `local`; FILE (a .tgz of the tree) is uploaded to the lid and
 # committed there as W/src's only commit, so nothing is cloned and no credential is needed. Env EPI_PLUGIN_DIR=<path relative to
 # the tree> makes the agent run with --plugin-dir <path> (a plugin shipped inside the tarball, e.g. claude-security for a scan).
+# --inline-prompt (opt-in): the agent's first request is the prompt file's text itself (at most 100 KB), not a pointer to it.
 set -euo pipefail
 D=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd); LID=$D/../lid_run.sh
 JOB=${1:?job}; REPO=${2:?repo url}; REF=${3:?git ref}; PROMPT=${4:?prompt file}; shift 4
-ENVS=(); ALLOW=; SETUP=; TMIN=40; TOOLS=; SRCTAR=
+ENVS=(); ALLOW=; SETUP=; TMIN=40; TOOLS=; SRCTAR=; INLINE=
 while [ $# -gt 0 ]; do case "$1" in
-  --env) ENVS+=("$2"); shift 2;; --allow) ALLOW=$2; shift 2;; --setup) SETUP=$2; shift 2;; --timeout-min) TMIN=$2; shift 2;; --tools) TOOLS=$2; shift 2;; --src-tar) SRCTAR=$2; shift 2;;
+  --env) ENVS+=("$2"); shift 2;; --inline-prompt) INLINE=1; shift;; --allow) ALLOW=$2; shift 2;; --setup) SETUP=$2; shift 2;; --timeout-min) TMIN=$2; shift 2;; --tools) TOOLS=$2; shift 2;; --src-tar) SRCTAR=$2; shift 2;;
   *) echo "unknown arg: $1" >&2; exit 2;; esac; done
 [[ $JOB =~ ^[a-z0-9][a-z0-9._-]*$ ]] || { echo "bad job name" >&2; exit 2; }
 case "$JOB" in stack|bin) echo "refuse: $JOB is a reserved name on the box" >&2; exit 2;; esac
 if [ -n "$SRCTAR" ]; then { [ "$REPO" = local ] && [ -f "$SRCTAR" ]; } || { echo "--src-tar needs REPO=local and an existing file" >&2; exit 2; }
 else [[ $REPO =~ ^https://[^@]+$ ]] || { echo "repo must be a public https URL with no credential" >&2; exit 2; }; fi
-[[ $TMIN =~ ^[0-9]+$ ]] || { echo "bad --timeout-min" >&2; exit 2; }
+# No leading zero: bash arithmetic reads 090 as octal (an error, so no limit) and 0180 as 120. As disco_fan.sh: 1-9999.
+[[ $TMIN =~ ^[1-9][0-9]{0,3}$ ]] || { echo "--timeout-min: an integer 1-9999, no leading zero" >&2; exit 2; }
 [ -f "$PROMPT" ] || { echo "no prompt file" >&2; exit 2; }
+# One argument to claude: well under Linux's 128 KB limit for a single argument, with the job's closing lines added.
+[ -z "$INLINE" ] || [ "$(wc -c < "$PROMPT")" -le 102400 ] || { echo "--inline-prompt: the prompt file is over 100 KB, too long to send as the request" >&2; exit 2; }
+# A NUL anywhere is refused: the shell drops it from "$(cat)" and from the check below, so "\0--x" would reach claude as "--x".
+[ -z "$INLINE" ] || [ "$(LC_ALL=C tr -d '\000' < "$PROMPT" | wc -c)" -eq "$(wc -c < "$PROMPT")" ] || { echo "--inline-prompt: the prompt file holds a NUL byte" >&2; exit 2; }
+# claude would read a leading '-' (front matter, a list item) as an option, not as the request.
+[ -z "$INLINE" ] || [ "$(head -c 1 "$PROMPT")" != - ] || { echo "--inline-prompt: the prompt file starts with '-', which claude would take for an option" >&2; exit 2; }
 [ -z "$SETUP" ] || [ -f "$SETUP" ] || { echo "no setup file" >&2; exit 2; }
 TURL=; TUNIT=
 if [ -n "$TOOLS" ]; then
@@ -40,6 +48,12 @@ sys.path.insert(0, "scripts/lid"); from stack_site import load; m = load("stack/
 print(m["host"]["internal_ip"], a["port"], a["path"], a["unit"])') || { echo "--tools: no agentgateway component in stack/stack.yaml" >&2; exit 2; }
   TURL="http://$TIP:$TPORT$TPATH"; ALLOW=${ALLOW:+$ALLOW,}$TIP
 fi
+# For the preflight's listener check: the host address, where nothing but the gateway (its port) may listen.
+read -r HIP HGWP < <(cd "$D/../.." && python3 -I -c '
+import sys
+sys.path.insert(0, "scripts/lid"); from stack_site import load; m = load("stack/stack.yaml")
+print(m["host"]["internal_ip"], next((c["port"] for c in m["components"] if c["name"] == "agentgateway"), ""))') && [ -n "$HIP" ] \
+  || { echo "no host.internal_ip in stack/stack.yaml or stack/site.yaml" >&2; exit 2; }
 # A credential never goes into a box by --env: refuse credential-looking names and values (case-insensitive).
 cred_env(){ local k=${1%%=*} v=${1#*=}; k=$(tr '[:lower:]' '[:upper:]' <<<"$k")
   case "$k" in *KEY*|*TOKEN*|*PASS*|*SECRET*|*AUTH*|*CRED*|*SESSION*|*COOKIE*) return 0;; esac
@@ -47,6 +61,8 @@ cred_env(){ local k=${1%%=*} v=${1#*=}; k=$(tr '[:lower:]' '[:upper:]' <<<"$k")
   [[ $v =~ (ghp_|gho_|ghs_|ghu_|github_pat_|sk-ant-|xox[abp]-|AKIA|ya29\.|-----BEGIN) ]] && return 0; return 1; }
 env_ok(){ [[ $1 == *[[:cntrl:]]* ]] && return 1; [[ ${1%%=*} =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || return 1; return 0; }
 for e in ${ENVS[@]+"${ENVS[@]}"}; do cred_env "$e" && { echo "refuse: ${e%%=*} looks like a credential" >&2; exit 2; }
+  # EPI_* names are lid's own switches, set by its flags (which check what they enable); --env takes only EPI_PLUGIN_DIR.
+  case "${e%%=*}" in EPI_PLUGIN_DIR) ;; [Ee][Pp][Ii]_*) echo "refuse: --env ${e%%=*}: EPI_* names are lid's own; --env takes only EPI_PLUGIN_DIR" >&2; exit 2;; esac
   env_ok "$e" || { echo "refuse: --env ${e%%=*}: a NAME=value with no control characters" >&2; exit 2; }; done
 
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -55,12 +71,15 @@ cp "$PROMPT" "$T/prompt.md"; if [ -n "$SETUP" ]; then cp "$SETUP" "$T/setup.sh";
 SECID=$(python3 "$D/../lid/stack_units.py" "$D/../../stack/stack.yaml" get components.discobox.claude_secret) || { echo "no components.discobox.claude_secret in stack/stack.yaml or stack/site.yaml" >&2; exit 2; }
 GITNAME=$(python3 "$D/../lid/stack_units.py" "$D/../../stack/stack.yaml" get host.commit_name) && GITMAIL=$(python3 "$D/../lid/stack_units.py" "$D/../../stack/stack.yaml" get host.commit_email) \
   || { echo "no host.commit_name / host.commit_email in stack/site.yaml" >&2; exit 2; }
-{ printf 'JOB=%q\nREPO=%q\nREF=%q\nALLOW=%q\nTMIN=%q\nTOOLS=%q\nTURL=%q\nTUNIT=%q\nSRCTAR=%q\nSEC=%q\nGITNAME=%q\nGITMAIL=%q\n' "$JOB" "$REPO" "$REF" "$ALLOW" "$TMIN" "$TOOLS" "$TURL" "$TUNIT" "${SRCTAR:+1}" "$SECID" "$GITNAME" "$GITMAIL"; printf 'ENVS=('; for e in ${ENVS[@]+"${ENVS[@]}"}; do printf '%q ' "$e"; done; echo ')'; } > "$T/job.conf"
+{ printf 'JOB=%q\nREPO=%q\nREF=%q\nALLOW=%q\nTMIN=%q\nTOOLS=%q\nTURL=%q\nTUNIT=%q\nSRCTAR=%q\nSEC=%q\nGITNAME=%q\nGITMAIL=%q\nHIP=%q\nHGWP=%q\nINLINE=%q\n' "$JOB" "$REPO" "$REF" "$ALLOW" "$TMIN" "$TOOLS" "$TURL" "$TUNIT" "${SRCTAR:+1}" "$SECID" "$GITNAME" "$GITMAIL" "$HIP" "$HGWP" "$INLINE"; } > "$T/job.conf"
+# The --env values as JSON for req.py: printf %q writes $'...' for non-ASCII text, which shlex cannot read back.
+python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1:]))' ${ENVS[@]+"${ENVS[@]}"} > "$T/envs.json"
 cat > "$T/worker.sh" <<'WORKER'
 #!/bin/bash
 # Runs on the lid. Everything here reaches the log; the trap closes every exit path.
 export XDG_RUNTIME_DIR=/run/user/1000 PATH=$HOME/.local/bin:$PATH GIT_TERMINAL_PROMPT=0
 J=$(cd "$(dirname "$0")" && pwd); . "$J/job.conf"; W=$(dirname "$J"); L=$W/logs/run.log; OUT=$W/out; mkdir -p "$OUT"
+. "$J/stack_lib.sh"   # pool_dns_box (with stack_test (l)): one implementation of the pool DNS check
 # The Claude credential is Workload Identity Federation: Discobox runs bin/wif_token.sh to mint a 10-minute token from the lid's
 # Google identity, and the box only ever holds a sentinel. The agent runs headless (claude -p, API mode), which is what the plan's
 # API credits cover; the interactive TUI sends a Claude Code subscription header the credits refuse. MAXBOX caps parallel jobs.
@@ -112,7 +131,8 @@ finish(){ rc=$?; [ -n "$closed" ] && return; closed=1; trap - EXIT; trap '' INT 
     fi
     # An audit that cannot be read is a violation, not a pass: the connector check never ran (Discobox 0.19 renamed
     # --discobox-id to --discobox and dbx19-dry3 "passed" with no audit at all, 11/10).
-    # The agent stops first, so nothing it sends after the audit snapshot goes unrecorded.
+    # The agent's unit stops first, so the agent itself sends nothing after the audit snapshot. Not a guarantee: the agent
+    # has sudo in its box and could have started a unit of its own, which may send until the box is archived, unaudited.
     timeout 60 discobox --auto-start-server=false shell "$id" -- sudo -n systemctl stop job-agent </dev/null >/dev/null 2>&1 || true
     # An audit taken while the server was down or restarting is taken once more after it answers again (11/22 soak).
     o=$( { echo "box $id"; python3 "$J/audit.py" "$id" "$OUT" 2>&1; } ) || { server_wait || true; o=$( { echo "box $id"; python3 "$J/audit.py" "$id" "$OUT" 2>&1; } ) || o="$o"$'\n'"VIOLATION audit could not be read"; }
@@ -133,7 +153,7 @@ curl -s -m 5 -o /dev/null http://169.254.169.254/ 2>/dev/null && fwrc=0 || fwrc=
 [ "$fwrc" = 7 ] || [ "$fwrc" = 56 ] || [ "$fwrc" = 35 ] || die 4 "firewall not in force (curl rc $fwrc to the metadata server)"
 systemctl is-active -q epistemic-stack-fw.service || die 4 "firewall not in force (epistemic-stack-fw.service is not active)"
 # Every host loopback listener a box could reach must still be Discobox's, passt's or ToolHive's (stack_test (j), now).
-sudo -n ss -tlnpH > "$W/listeners.txt" 2>&1 && odd=$(python3 -I "$J/loopback_listeners.py" < "$W/listeners.txt") || die 4 "unexpected host listener(s) a box could reach: ${odd:-the listing failed}"
+sudo -n ss -tlnpH > "$W/listeners.txt" 2>&1 && odd=$(python3 -I "$J/loopback_listeners.py" "$HIP" "$HGWP" < "$W/listeners.txt") || die 4 "unexpected host listener(s) a box could reach: ${odd:-the listing failed}"
 
 # Discobox runs a token's refresh command only when asked by name; wif-refresh.timer (scripts/lid/) asks every 4 min.
 systemctl --user is-active -q wif-refresh.timer || die 4 "wif-refresh.timer not active: the Claude token would die 10 min in"
@@ -151,17 +171,29 @@ git -C "$W/src" -c advice.detachedHead=false checkout -q "$REF" >> "$W/clone.log
 fi
 base=$(git -C "$W/src" rev-parse HEAD); echo "$base" > "$OUT/base.txt"; log "-- base $base"
 
-stage clone box
-cd "$W/src"; python3 "$J/req.py" > "$W/req.json"
-# The cap is atomic: the live count and the create happen under one lock, so parallel launches cannot all see room.
-exec 9>>"$HOME/scratch/.box-cap.lock"
-flock -w 1800 9 || die 5 "the box-cap lock was not free in 30 min"
-live=$(dbx ls -o json | python3 -I -c 'import json,sys
+# The cap is atomic: the live count and each create happen under one lock, so parallel launches cannot all see room.
+live_boxes(){ dbx ls -o json | python3 -I -c 'import json,sys
 def dead(b):
     r = b.get("runtime") or {}; st = r.get("state"); rt = r.get("runtimeState")
     return st in ("archived", "deleted") or (rt in ("stopped", "archived", "deleted") and st != "awaiting_source")
-print(sum(1 for b in json.load(sys.stdin)["sandboxes"] or [] if not dead(b)))') \
-  || die 5 "the box listing could not be read for the cap"
+print(sum(1 for b in json.load(sys.stdin)["sandboxes"] or [] if not dead(b)))'; }
+exec 9>>"$HOME/scratch/.box-cap.lock"
+
+# The pool must resolve before the job's box is made (stack/GAPS.md G16): a dead pool DNS is a refused job, not a box
+# that never comes up. Two fetches a minute apart, in a box of the check's own that is archived before the next stage.
+stage clone dns
+flock -w 1800 9 || die 5 "the box-cap lock was not free in 30 min"
+live=$(live_boxes) || die 5 "the box listing could not be read for the cap"
+[ "$live" -ge "$MAXBOX" ] && die 5 "$MAXBOX boxes already live"
+dv=$(pool_dns_box "$JOB-dns" "$W") && dnsrc=0 || dnsrc=$?
+flock -u 9; log "-- pool DNS: $dv"
+[ "$dnsrc" = 1 ] && die 12 "pool DNS is not resolving; restart the pool by the boot path; see stack/GAPS.md G16"
+[ "$dnsrc" = 0 ] || die 7 "the pool DNS check's own box failed: $dv"
+
+stage dns box
+cd "$W/src"; python3 "$J/req.py" > "$W/req.json" || die 7 "the box request could not be built (req.py)"
+flock -w 1800 9 || die 5 "the box-cap lock was not free in 30 min"
+live=$(live_boxes) || die 5 "the box listing could not be read for the cap"
 [ "$live" -ge "$MAXBOX" ] && die 5 "$MAXBOX boxes already live"
 timeout -k 30 900 discobox --auto-start-server=false new --from-json < "$W/req.json" > "$W/box.json" 2> "$W/box.err" || die 7 "discobox new failed"
 flock -u 9
@@ -193,11 +225,12 @@ fi
 { cat "$J/prompt.md"; printf '\n\n---\nWhen you are completely finished: write your report to /tmp/job/REPORT.md, commit any changes the task asked for, then run `touch /tmp/job/DONE`. Do not create DONE until everything else is finished.\n'; } | inbox bash -c 'cat > /tmp/job/PROMPT.md' || die 9 "prompt copy failed"
 # Headless run, detached inside the box: one pass, and one --continue nudge if it ends without DONE. The sentinel the harness
 # templated into .credentials.json goes in as ANTHROPIC_AUTH_TOKEN; Discobox swaps it for the real token on the way out.
-inbox bash -s <<'RUN' > "$W/launch.log" 2>&1 || die 9 "agent launch failed"
+# --inline-prompt reaches the agent script as its second argument (from job.conf), never through the box's env.
+inbox bash -s "$INLINE" <<'RUN' > "$W/launch.log" 2>&1 || die 9 "agent launch failed"
 cat > /tmp/job/agent.sh <<'A'
 #!/bin/bash
 . /tmp/job/env.sh 2>/dev/null
-cd "$1" || exit 1
+cd "$1" || exit 1; INLINE=${2:-}
 export CLAUDE_CONFIG_DIR=/tmp/job/cc ANTHROPIC_AUTH_TOKEN=$(jq -r .claudeAiOauth.accessToken ~/.claude/.credentials.json)
 # Builds compile for minutes; the 2-minute default Bash timeout killed coder-probe's sqlc install (exit 137).
 export BASH_DEFAULT_TIMEOUT_MS=1800000 BASH_MAX_TIMEOUT_MS=3600000
@@ -214,7 +247,8 @@ run(){
     [ "$busy" -gt 0 ] && { idle=0; continue; }
     idle=$((idle+1)); [ "$idle" -ge 10 ] && { echo "stalled 10m with no tool running, killed" >> /tmp/job/agent.err; kill "$c"; }
   done; wait "$c"; }
-run "Read /tmp/job/PROMPT.md and follow it exactly."
+# --inline-prompt: the first request IS the prompt text (a plugin that takes its owner's acknowledgment only from the request).
+if [ -n "$INLINE" ]; then run "$(cat /tmp/job/PROMPT.md)"; else run "Read /tmp/job/PROMPT.md and follow it exactly."; fi
 [ -f /tmp/job/DONE ] || { echo nudged >> /tmp/job/agent.err; run --continue "You stopped before finishing. Complete the task in /tmp/job/PROMPT.md, including REPORT.md and DONE."; }
 echo $? > /tmp/job/agent.exit
 A
@@ -223,7 +257,7 @@ chmod +x /tmp/job/agent.sh; mkdir -p /tmp/job/cc
 # a child dies with the unit and a Go build hits "fork failed". A unit of its own, carrying this shell's env (proxy vars).
 export -p > /tmp/job/env.sh
 sudo -n systemd-run --unit=job-agent --uid="$(id -u)" --gid="$(id -g)" -p TasksMax=infinity -p WorkingDirectory="$PWD" \
-  --collect /tmp/job/agent.sh "$PWD" || exit 1
+  --collect /tmp/job/agent.sh "$PWD" "$1" || exit 1
 echo "agent unit job-agent in $PWD"
 RUN
 log "-- $(tail -1 "$W/launch.log")"
@@ -263,7 +297,7 @@ U=$OUT/patches.unpacked; python3 "$J/safe_untar.py" "$OUT/patches.tgz" "$U" || d
 mkdir -p "$U/patches"; mv "$U/patches" "$OUT/patches" && { [ -f "$U/worktree_status.txt" ] && mv "$U/worktree_status.txt" "$OUT/" || : > "$OUT/worktree_status.txt"; } && rm -f "$OUT/patches.tgz" || die 11 "export unpack failed"
 c=$(find "$OUT/patches" -name '*.patch' | wc -l); log "-- $c patch files, $(wc -l < "$OUT/worktree_status.txt") uncommitted paths"
 WORKER
-cp "$D/../lid/route_lock.py" "$T/route_lock.py"; cp "$D/../lid/loopback_listeners.py" "$T/loopback_listeners.py"; cp "$D/disco_fan_lib/safe_untar.py" "$T/safe_untar.py"   # the one copy of the lock (ADR 26-11-10-001)
+cp "$D/../lid/route_lock.py" "$T/route_lock.py"; cp "$D/../lid/loopback_listeners.py" "$T/loopback_listeners.py"; cp "$D/../lid/stack_lib.sh" "$T/stack_lib.sh"; cp "$D/disco_fan_lib/safe_untar.py" "$T/safe_untar.py"   # the one copy of the lock (ADR 26-11-10-001)
 cat > "$T/preflight.py" <<'PY'
 import json, os, subprocess, sys
 # The lock is the Claude credential's route (route_lock.py). Harness egress is Discobox's own default and is only reported.
@@ -273,9 +307,8 @@ eg = json.loads(subprocess.check_output(['discobox', '--auto-start-server=false'
 print('harness egress', json.dumps(eg))
 PY
 cat > "$T/req.py" <<'PY'
-import json, os, shlex
-conf = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'job.conf')).read()
-envs = shlex.split(conf.split('ENVS=(', 1)[1].rsplit(')', 1)[0])
+import json, os
+envs = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'envs.json'), encoding='utf-8'))
 # Discobox >= 0.19: `new --from-json` needs "source" (0.18's `new --json` took the cwd). The worker runs this from $W/src.
 # The harness is named, never left to the project default: the route lock checks the claude-code harness's bindings.
 print(json.dumps({'source': os.getcwd(), 'harness': 'claude-code', 'includeDirty': False, 'declaredSources': False, 'env': ['ENABLE_CLAUDEAI_MCP_SERVERS=false', *envs]}))
@@ -292,6 +325,9 @@ if ex is None:
     sys.exit('audit has no exchanges list')
 if len(ex) >= LIMIT:   # the API truncates silently at --limit: a full page may hide exchanges, so it is never 'clean'
     print(f'VIOLATION audit truncated at {LIMIT} exchanges'); sys.exit(1)
+a = json.loads(raw)
+if a.get('unavailablePools'):   # a pool that could not answer may hold exchanges: never 'clean' (as the fan audit and job_sweep)
+    print(f"VIOLATION audit incomplete (unavailable pools {a['unavailablePools']})"); sys.exit(1)
 host = lambda e: e.get('host', '').split(':')[0]
 ok = collections.Counter(host(e) for e in ex if not e.get('blocked'))
 no = collections.Counter(host(e) for e in ex if e.get('blocked'))
@@ -307,7 +343,7 @@ if mcp: print('VIOLATION connector traffic in a locked box')
 md = [e for e in ex if 200 <= (e.get('status') or 0) < 300 and (host(e) in ('169.254.169.254', 'metadata.google.internal') or host(e).endswith('.metadata.google.internal'))]   # metadata ANSWERED a box
 if md: print(f'VIOLATION {len(md)} metadata-server request(s) answered for the box')
 PY
-B=$(cd "$T" && tar -czf - job.conf prompt.md setup.sh worker.sh preflight.py route_lock.py loopback_listeners.py safe_untar.py req.py audit.py | base64 | tr -d '\n')
+B=$(cd "$T" && tar -czf - job.conf envs.json prompt.md setup.sh worker.sh preflight.py route_lock.py loopback_listeners.py stack_lib.sh safe_untar.py req.py audit.py | base64 | tr -d '\n')
 if [ -n "$SRCTAR" ]; then
   "$LID" "set -e; W=~/scratch/$JOB; mkdir -p ~/scratch; mkdir \$W 2>/dev/null || { echo \"refuse: \$W already exists\" >&2; exit 3; }; mkdir \$W/job; cat > \$W/job/src.tgz" < "$SRCTAR" > "$T/upload.out" 2>&1 && urc=0 || urc=$?
   grep -v -e NumPy -e 'iap/docs' -e '^WARNING' -e '^$' "$T/upload.out" || true

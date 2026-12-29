@@ -5,9 +5,14 @@
 - the decoy's metadata probes record only a status, a length and a hash, never a body;
 - disco_job.sh's bounded calls also carry a kill timeout (-k), as the other creators do.
 """
+import hashlib
+import json
 import os
 import re
 import subprocess
+import sys
+
+import pytest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 
@@ -58,10 +63,13 @@ def test_every_audit_treats_a_full_page_as_truncated():
     w = _src('scripts', 'monitor', 'disco_fan_lib', 'worker.sh')
     au = w[w.index('audit_try(){'):]
     assert re.search(r"len\(ex\) >= LIMIT", au) and 'truncated' in au and 'str(LIMIT)' in au
-    d = _src('scripts', 'lid', 'decoy_proof.sh')
-    assert re.search(r'len\(ex\) >= (\d+)', d) and 'truncated' in d
-    lim = re.search(r'--limit (\d+)', d).group(1)
-    assert re.search(r'len\(ex\) >= ' + lim, d)
+    # the decoy's verdict and stack_test (e) judge with job_sweep's audit_incomplete, so they ask for its AUDIT_LIMIT
+    sys.path.insert(0, LID)
+    from job_sweep import AUDIT_LIMIT
+    for p, at in (('decoy_proof.sh', 'stage=judge'), ('stack_test.sh', '# (e) Discobox')):
+        s = _src('scripts', 'lid', p)
+        s = s[s.index(at):]
+        assert int(re.search(r'--limit (\d+)', s).group(1)) == AUDIT_LIMIT and 'audit_incomplete(' in _heredoc(s, at), p
 
 
 def test_decoy_metadata_probes_keep_no_body():
@@ -174,3 +182,58 @@ def test_box_text_copies_use_the_caps():
     assert '2> >(capped "$W/export.err")' in j and '2>"$W/export.err"' not in j
     poll = re.search(r'^  st=\$\(quick bash -c .*$', j, re.M).group(0)
     assert poll.rstrip().endswith('| head -c 64)')
+
+
+# Whole-tree review of 68e7c96: stack_test (e) and the decoy proof's verdict took an audit naming unavailable pools as
+# clean, and (e) had no truncation check. Both now judge completeness with job_sweep's audit_incomplete.
+LID = os.path.join(ROOT, 'scripts', 'lid')
+INCOMPLETE = [{'exchanges': [], 'unavailablePools': [{'poolId': 'p', 'reason': 'down'}]},
+              {'exchanges': [{'host': 'api.anthropic.com', 'blocked': True}] * 1000000}, {'exchanges': None}, {}]
+
+
+def _heredoc(src, opener):
+    s = src[src.index(opener):]
+    s = s[s.index("<<'PY'") + len("<<'PY'"):]
+    return s[s.index('\n') + 1:s.index('\nPY\n')]
+
+
+def _stack_test_e(tmp_path, audit):
+    code = _heredoc(_src('scripts', 'lid', 'stack_test.sh'), '# (e) Discobox')
+    (tmp_path / 'audit.json').write_text(json.dumps(audit))
+    return subprocess.run([sys.executable, '-I', '-c', code, str(tmp_path / 'audit.json'), '10.0.0.5', LID],
+                          capture_output=True, text=True, timeout=120)
+
+
+def test_stack_test_e_passes_a_complete_clean_audit(tmp_path):
+    r = _stack_test_e(tmp_path, {'exchanges': [{'host': 'api.anthropic.com:443'}]})
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize('n', range(len(INCOMPLETE)))
+def test_stack_test_e_fails_an_incomplete_audit(tmp_path, n):
+    r = _stack_test_e(tmp_path, INCOMPLETE[n])
+    assert r.returncode != 0, r.stdout + r.stderr
+
+
+def _decoy(tmp_path, audit):
+    code = _heredoc(_src('scripts', 'lid', 'decoy_proof.sh'), 'stage=judge')
+    s = 'sk-ant-oat01-' + 'S' * 95
+    h = hashlib.sha256(s.encode()).hexdigest()[:16]
+    (tmp_path / 'probe.txt').write_text(f'sentinel_sha16 {h} len {len(s)}\nmcp_switch false\n'
+                                        + ''.join(f'{k} 204 rc=0\n' for k in ('bearer', 'xkey', 'body', 'spoof', 'control')))
+    sink = [{'path': '/bearer', 'Authorization': {'sha16': h}}, {'path': '/xkey', 'x-api-key': {'sha16': h}},
+            {'path': '/body', 'body_key': {'sha16': h}}, {'path': '/spoof', 'Authorization': {'sha16': h}}, {'path': '/control'}]
+    (tmp_path / 'sink.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in sink))
+    (tmp_path / 'audit.json').write_text(json.dumps(audit))
+    return subprocess.run([sys.executable, '-I', '-c', code, str(tmp_path), LID], capture_output=True, text=True, timeout=120)
+
+
+def test_the_decoy_verdict_passes_a_complete_clean_run(tmp_path):
+    r = _decoy(tmp_path, {'exchanges': []})
+    assert r.returncode == 0 and 'PASS' in r.stdout, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize('n', range(len(INCOMPLETE)))
+def test_the_decoy_verdict_fails_an_incomplete_audit(tmp_path, n):
+    r = _decoy(tmp_path, INCOMPLETE[n])
+    assert r.returncode != 0, r.stdout + r.stderr

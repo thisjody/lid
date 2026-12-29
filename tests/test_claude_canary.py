@@ -224,14 +224,20 @@ def test_job_probe_and_canary_agree_on_a_warning_before_the_version(tmp_path):
 @pytest.mark.parametrize('script', [('scripts', 'lid', 'stack_test.sh'), ('scripts', 'lid', 'decoy_proof.sh')])
 def test_other_box_creators_take_the_box_cap_lock(script):
     s = _src(*script)
-    m = re.search(r'^(?!\s*#).*\btimeout -k \d+ \d+ discobox --auto-start-server=false (admin box create|new --from-json)', s, re.M)
-    assert m, 'the create is bounded by a timeout'
-    create = m.start()
-    lock = s.rfind('exec 9>>"$HOME/scratch/.box-cap.lock"; flock -w 1800 9', 0, create)
-    assert lock != -1 and s.count('flock -w 1800 9') == 1, script
-    idline = s.index("['id']", create)
-    unlock = s.index('flock -u 9', create)
-    assert unlock > idline and unlock - idline < 200, 'released after the id is parsed'
+    creates = [m.start() for m in re.finditer(r'^(?!\s*#).*\btimeout -k \d+ \d+ discobox --auto-start-server=false (admin box create|new --from-json)', s, re.M)]
+    assert creates, 'the create is bounded by a timeout'
+    assert 'exec 9>>"$HOME/scratch/.box-cap.lock"; flock -w 1800 9' in s, script
+    # stack_lib's pool_dns_box creates too (and releases the lock itself once its box is recorded: test_pool_dns)
+    dns = [m.start() for m in re.finditer(r'^(?!\s*#).*\$\(pool_dns_box "', s, re.M)]
+    assert len(creates) + len(dns) == s.count('flock -w 1800 9') == s.count('discobox --auto-start-server=false admin box create') + s.count('new --from-json') + len(dns)
+    prev = 0
+    for create in sorted(creates + dns):   # every create: the lock taken since the last one
+        assert s.rfind('flock -w 1800 9', prev, create) != -1, script
+        if create in creates:   # released right after the id is parsed
+            idline = s.index("['id']", create)
+            unlock = s.index('flock -u 9', create)
+            assert unlock > idline and unlock - idline < 200, 'released after the id is parsed'
+        prev = create
 
 
 

@@ -41,11 +41,16 @@ CAP=${VCPU#* }; VCPU=${VCPU% *}
 # job.conf: the worker counts live boxes plus its shards against it, under the box-cap lock.
 [ $((SHARDS * WORKERS)) -le $((2 * VCPU)) ] || { echo "refuse: $SHARDS shards x $WORKERS workers = $((SHARDS * WORKERS)) > 2 x pool vCPU $VCPU (stack/stack.yaml)" >&2; exit 2; }
 [ "$SHARDS" -le "$CAP" ] || { echo "refuse: $SHARDS shards > box cap $CAP (pool.max_boxes, measured; stack/stack.yaml)" >&2; exit 2; }
+# For the preflight's listener check: the host address, where nothing but the gateway (its port) may listen.
+read -r HIP HGWP < <(cd "$ROOT" && python3 -I -c '
+import sys; sys.path.insert(0, "scripts/lid"); from stack_site import load; m = load("stack/stack.yaml")
+print(m["host"]["internal_ip"], next((c["port"] for c in m["components"] if c["name"] == "agentgateway"), ""))') && [ -n "$HIP" ] \
+  || { echo "no host.internal_ip in stack/stack.yaml or stack/site.yaml" >&2; exit 2; }
 
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 git -C "$REPO" archive --format=tar "$SHA" > "$T/src.tar"
 cp "$CMD" "$T/cmd.sh"; if [ -n "$DEPS" ]; then cp "$DEPS" "$T/req.lock.txt"; fi
-printf 'JOB=%q\nCAP=%q\nSHA=%q\nSHARDS=%q\nWORKERS=%q\nTMIN=%q\nDEPS=%q\nREQUIRE=%q\n' "$JOB" "$CAP" "$(git -C "$REPO" rev-parse "$SHA")" "$SHARDS" "$WORKERS" "$TMIN" "${DEPS:+1}" "$REQUIRE" > "$T/job.conf"
+printf 'JOB=%q\nCAP=%q\nSHA=%q\nSHARDS=%q\nWORKERS=%q\nTMIN=%q\nDEPS=%q\nREQUIRE=%q\nHIP=%q\nHGWP=%q\n' "$JOB" "$CAP" "$(git -C "$REPO" rev-parse "$SHA")" "$SHARDS" "$WORKERS" "$TMIN" "${DEPS:+1}" "$REQUIRE" "$HIP" "$HGWP" > "$T/job.conf"
 cp "$D"/disco_fan_lib/{worker.sh,box_run.sh,safe_untar.py,lockcheck.py,pip.lock} "$D/../lid/loopback_listeners.py" "$T/"
 
 tar -C "$T" -cf - . | bash "$LID" "set -e; W=\$HOME/scratch/$JOB; mkdir -p \$HOME/scratch; mkdir \"\$W\" 2>/dev/null || { echo \"refuse: \$W exists\" >&2; exit 3; }

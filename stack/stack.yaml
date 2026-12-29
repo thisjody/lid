@@ -29,7 +29,7 @@ components:
     claude_secret_name: Claude API via WIF
     # claude_secret: per install, in site.yaml (discobox_up.sh creates it and prints its id); its route lock: scripts/lid/route_lock.py (ADR 26-11-10-001)
     command_harness: shell   # disco_fan.sh command jobs: built-in shell harness, 0 bound secrets, per-box --egress-deny-by-default
-    config: [scripts/monitor/disco_job.sh, scripts/monitor/disco_fan.sh, scripts/lid/wif_token.sh, scripts/lid/wif-refresh.service, scripts/lid/wif-refresh.timer]
+    config: [scripts/monitor/disco_job.sh, scripts/monitor/disco_fan.sh, scripts/lid/wif_token.sh, scripts/lid/claude_cred.sh, scripts/lid/sub_token.sh, scripts/lid/wif-refresh.service, scripts/lid/wif-refresh.timer]
     health: "discobox version (client and server == pin.tag); systemctl --user is-active wif-refresh.timer"
     invariants: [no credential inside a job sandbox, the Claude credential routes to exactly api.anthropic.com on the secret and on its binding, connectors off with any connector traffic failing the job, Claude boxes on Discobox's own egress defaults (ADR 26-11-10-001; supersedes the 10/30 harness deny-by-default), command boxes deny-by-default with any exchange after provisioning failing the job]
   - name: podman

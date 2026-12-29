@@ -160,7 +160,7 @@ PY
 curl -s -m 5 -o /dev/null http://169.254.169.254/ 2>/dev/null && fwrc=0 || fwrc=$?
 [ "$fwrc" = 7 ] || [ "$fwrc" = 56 ] || [ "$fwrc" = 35 ] || { log "-- firewall not in force (curl rc $fwrc to the metadata server)"; exit 4; }
 systemctl is-active -q epistemic-stack-fw.service || { log "-- firewall not in force (epistemic-stack-fw.service is not active)"; exit 4; }
-sudo -n ss -tlnpH > "$W/listeners.txt" 2>&1 && odd=$(python3 -I "$J/loopback_listeners.py" < "$W/listeners.txt") || { log "-- unexpected host listener(s) a box could reach: ${odd:-the listing failed}"; exit 4; }
+sudo -n ss -tlnpH > "$W/listeners.txt" 2>&1 && odd=$(python3 -I "$J/loopback_listeners.py" "$HIP" "$HGWP" < "$W/listeners.txt") || { log "-- unexpected host listener(s) a box could reach: ${odd:-the listing failed}"; exit 4; }
 ok
 
 begin boxes

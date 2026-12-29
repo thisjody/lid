@@ -26,7 +26,7 @@ listing(){ timeout 300 discobox --auto-start-server=false ls -o json 2>/dev/null
 rm_box(){ local t st
   for t in 1 2 3 4 5 6; do timeout 600 discobox --auto-start-server=false rm "$1" >/dev/null 2>&1
     sleep 5; st=$(listing | python3 -I -c 'import json,sys; i=sys.argv[1]; d=json.load(sys.stdin); print(next(((b.get("runtime") or {}).get("state") for b in d["sandboxes"] or [] if b["id"]==i), "gone"))' "$1")
-    case "$st" in archived|deleted|gone) return 0;; esac
+    case "$st" in archived|deleted|gone) probe_unreg "$1"; return 0;; esac
   done; echo "canary box $1 NOT removed (state $st after 6 tries): LEAK"; return 1; }
 # The idle check's predicate (scripts/monitor/disco_job.sh): a box is live unless archived, deleted or stopped.
 live(){ listing | python3 -I -c 'import json,sys
@@ -40,7 +40,7 @@ ids(){ listing | python3 -I -c 'import json,sys; print("\n".join(b["id"] for b i
 sweep_new(){ local now made b
   now=$(ids) || { echo "the box listing could not be read after a failed create: possible leak (a claude-code box made at $(date -u +%T))"; return 1; }
   made=$(comm -13 <(sort <<<"$before") <(sort <<<"$now"))
-  for b in $made; do rm_box "$b"; done; }
+  for b in $made; do probe_reg "$b"; rm_box "$b"; done; }
 
 # One check: prints the version line and returns 0, or prints why and returns 1. The box is removed either way.
 check(){ local v up= rc=1
@@ -51,6 +51,7 @@ check(){ local v up= rc=1
   echo '{"noSource":true,"harness":"claude-code","env":["ENABLE_CLAUDEAI_MCP_SERVERS=false"]}' \
     | timeout -k 30 900 discobox --auto-start-server=false new --from-json > "$W/box.json" 2> "$W/box.err"; rc=$?
   id=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$W/box.json" 2>/dev/null) || id=
+  [ -n "$id" ] && probe_reg "$id"
   if [ "$rc" -ne 0 ] || [ -z "$id" ]; then
     # The server may have made the box before the create failed: remove whatever appeared (no job can create under the lock).
     id=; echo "box create failed: $(tail -1 "$W/box.err")"

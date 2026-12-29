@@ -9,7 +9,7 @@ desk (laptop) ──lid_run.sh──▶ the build box <host.internal_ip> (host, 
   │                              │     command job box (disco_fan; deny-by-default from creation; no credentials, no agent)
   │ stack_secret (stdin only)    │     sandbox ──HTTP_PROXY──▶ Discobox egress proxy (on the host, uid 1000)
   │ stack_check (gh api, desk)   │        the Claude token is swapped in only on requests to api.anthropic.com (route lock)
-  │                              │                 <host.internal_ip> (box-level allow, only with disco_job.sh --tools gateway)
+  │                              │                 <host.internal_ip> (box-level allow with --tools gateway; see Known limits)
   │                              │
   │                              ├─ host firewall EPI_STACK:
   │                              │     :18800 accepts only from <host.internal_ip>
@@ -45,12 +45,12 @@ desk (laptop) ──lid_run.sh──▶ the build box <host.internal_ip> (host, 
 | Firewall | `/usr/local/sbin/epistemic_stack_fw.sh`, `epistemic-stack-fw.service` | `stack_up.sh` | system unit |
 | Idle shutdown | `/usr/local/sbin/idle_shutdown.sh`, `/etc/cron.d/idle_shutdown`. Busy = ssh, a `job-agent`/`job-*`/`disco-*` unit, a live Discobox box, or load ≥ 0.5. A failed check counts as busy. `--check` prints the reasons | `stack_up.sh` | cron |
 | WIF refresh | `wif-refresh.{service,timer}` user units | `stack_up.sh` | user timer |
-| Discobox | `~/.local/bin/discobox`, `discobox-server` | by hand 10/24 (not yet scripted) | its own unit; `stack_up` verifies version + lockdown |
+| Discobox | `~/.local/bin/discobox`, `discobox-server` | `scripts/lid/discobox_up.sh` (by sha256, from the release) | its own unit; `stack_up` verifies version + lockdown |
 
 ## Operating it
 
 - `bash scripts/lid/stack_up.sh`: converge the box to the manifest (box must be ON). Idempotent. A thv pin bump restarts every thv unit, so the proxies run the new binary; the secret store is left as it is.
-- `bash scripts/lid/stack_test.sh`: invariants (a)–(i) plus an INFO line on what `initialize` carries, PASS/FAIL, nonzero on FAIL. Run after every stack change and before a job batch.
+- `bash scripts/lid/stack_test.sh`: invariants (a)–(l) plus an INFO line on what `initialize` carries, PASS/FAIL, nonzero on FAIL. Run after every stack change and before a job batch.
 - `pbpaste | bash scripts/lid/stack_secret.sh github-readonly --expires YYYY-MM-DD`: load or rotate the GitHub token, then up + test. Starts and stops the box itself if it was off.
 - `bash scripts/lid/stack_check.sh`: the ▍STACK sweep section (pins vs upstream, advisories since pin, box drift if ON, secret expiry).
 - `scripts/monitor/disco_fan.sh <job> <repo> <sha> <cmd> --shards N [--workers W] [--deps req.txt] [--timeout-min M]`: a command job (no agent) fanned out across N boxes (ADR 26-11-06-001).
@@ -66,7 +66,11 @@ desk (laptop) ──lid_run.sh──▶ the build box <host.internal_ip> (host, 
 ## Known limits
 
 - The store password sits on the same disk as the store (0600, owner only). Encryption at rest protects a copied store file, not a compromised host user. The real boundary is that the token never enters a sandbox.
-- No caller authentication yet, at ToolHive or at the gateway. Reach is limited by the firewall and the per-job egress allow. Per-job authorization (ADR 26-11-03-002 step 2, now likely as gateway CEL rules) waits on a per-job identity the sandbox cannot leak.
+- No caller authentication yet, at ToolHive or at the gateway. The firewall cannot tell one box from another (every box's
+  traffic leaves through Discobox's proxy as the same user), and Claude boxes run on Discobox's default egress, which
+  allows the host's address: a Claude job launched WITHOUT `--tools` reached the gateway (HTTP 406 from `/mcp`, 12/29).
+  So any Claude job could call the gateway's read tools. On the build box the gateway unit is stopped until a fix lands
+  (deny the host address on the Claude harness, allow it per job with `--tools`). Per-job authorization (ADR 26-11-03-002 step 2, now likely as gateway CEL rules) waits on a per-job identity the sandbox cannot leak.
 - **Podman and its helpers are not from apt** (ADR 26-11-03-002, amendment 2026-11-04). Debian 12's Podman 4.3.1 let thv's `--dns` replace aardvark-dns, so the isolated github container could not resolve `github-egress`. Security fixes for podman, netavark, aardvark-dns and crun come only by bumping their pins in `stack.yaml` (`stack_check.sh` flags new releases and advisories). A rebuild downloads Go and Rust toolchains (~1 GB transient, removed after).
 - Every gateway job gets github-mcp-server's instructions merged into `initialize` (both targets are open to every job; hide a target per caller with a target `condition`, under which nothing leaks, per ADR 004); they mention write tools the read-only server does not offer.
 - `--isolate-network` (github only) pulls `dockurr/dnsmasq:latest` and `ghcr.io/stacklok/toolhive/egress-proxy:latest`. thv pins neither; `stack_check.sh` reports their digests while the box is ON.

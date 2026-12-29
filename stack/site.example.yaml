@@ -13,3 +13,5 @@ components:
   discobox:
     pool: {id: pool_xxxxxxxxxxxxxxxx, provider: prov_xxxxxxxxxxxxxxxx}   # recorded after the first stack_up (discobox_up.sh prints them)
     claude_secret: sec_xxxxxxxxxxxxxxxx                                # likewise
+    claude_credential: wif           # optional: wif (default; workload identity) or subscription (a setup-token in Secret Manager)
+    subscription_secret_ref: {project: my-gcp-project, secret: my-claude-setup-token}   # needed for subscription only: where that token lives

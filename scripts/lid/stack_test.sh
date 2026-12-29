@@ -1,6 +1,6 @@
 #!/bin/bash
 # stack_test.sh: the invariant tests for the composed stack (ADR 26-11-03-001 §4, 26-11-03-002 step 1). Run from the desk;
-# it ships itself to the build box. Creates one credential-free shell sandbox, deny-by-default from creation (ADR 26-11-10-001;
+# it ships itself to the build box. Creates a credential-free shell sandbox, deny-by-default from creation (ADR 26-11-10-001;
 # the Claude route lock is the preflight), with the allow on the box's own level with egress allowing ONLY the host address, then asserts (ADR 26-11-03-004:
 # jobs reach ToolHive only through agentgateway on $IP:18800):
 #   (a) no GitHub/ToolHive credential in the sandbox env (every process) or filesystem
@@ -15,8 +15,10 @@
 #   (i) the github server can actually read GitHub (ToolHive's isolated-network egress; not a gateway property)
 #   (j) every high loopback listener a sandbox could reach is Discobox's, passt's or thv's
 #   (k) Claude Code runs in a fresh Claude box (the pool's provisioned agent is not broken)
+#   (l) the pool resolves and reaches a public name: after (a)-(k) the first box is archived, and a second shell box,
+#       credential-free and deny-by-default but allowed example.com (only), fetches it via its proxy twice, 60 s apart
 #   INFO: what the multiplexed initialize carries (expected: every open target's instructions; hide per caller with a target condition, ADR 004)
-# Prints PASS/FAIL/SKIP per invariant; exits nonzero on any FAIL. The sandbox is always removed.
+# Prints PASS/FAIL/SKIP per invariant; exits nonzero on any FAIL. Each box it makes is removed, or the run fails as leaked (the box stays recorded for job_sweep).
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/stack_lib.sh"
 stack_ship stack_test.sh "$@"
@@ -39,13 +41,13 @@ res(){ printf '%-4s (%s) %s\n' "$1" "$2" "$3"; [ "$1" != FAIL ] || fails=$((fail
 rm_box(){ local t st
   for t in 1 2 3 4 5 6; do timeout 600 discobox --auto-start-server=false rm "$1" >/dev/null 2>&1
     sleep 5; st=$(timeout 300 discobox --auto-start-server=false ls -o json 2>/dev/null | python3 -I -c 'import json,sys; i=sys.argv[1]; d=json.load(sys.stdin); print(next(((b.get("runtime") or {}).get("state") for b in d["sandboxes"] or [] if b["id"]==i), "gone"))' "$1")
-    case "$st" in archived|deleted|gone) [ "$t" -gt 1 ] && echo "-- box $1 archived on try $t"; return 0;; esac
+    case "$st" in archived|deleted|gone) [ "$t" -gt 1 ] && echo "-- box $1 archived on try $t"; probe_unreg "$1"; return 0;; esac
   done; echo "-- box $1 NOT removed (state $st after 6 tries): LEAK"; return 1; }
 # The test box is removed (and confirmed) before the verdict, so a leak fails the run.
 cleanup(){ [ -n "$id" ] && { rm_box "$id" || { echo "FAIL (cleanup) test box $id leaked"; leaked=1; }; id=; }
   # A create cut short (its timeout, an interrupt) after the server made the box: remove what appeared under the lock.
   if [ -z "$id" ] && [ -n "${creating:-}" ]; then
-    if made=$(new_boxes "$before"); then for b in $made; do rm_box "$b" || { echo "FAIL (cleanup) test box $b leaked"; leaked=1; }; done
+    if made=$(new_boxes "$before"); then for b in $made; do probe_reg "$b"; rm_box "$b" || { echo "FAIL (cleanup) test box $b leaked"; leaked=1; }; done
     else echo "FAIL (cleanup) the listing could not be read after the create: possible leak"; leaked=1; fi; creating=; fi
   rm -rf "$W"; }
 trap cleanup EXIT
@@ -71,7 +73,7 @@ mkdir -p "$HOME/scratch"; exec 9>>"$HOME/scratch/.box-cap.lock"; flock -w 1800 9
 room=$(box_room) || { echo "FAIL (pre) $room"; exit 1; }
 before=$(box_ids) || { echo "FAIL (pre) the box listing could not be read"; exit 1; }; creating=1
 timeout -k 30 900 discobox --auto-start-server=false admin box create --name "stack-test-$(date +%s)" --harness shell --egress-deny-by-default --no-project-skills --wait -o json > "$W/box.json" 2> "$W/box.err" || { echo "FAIL (pre) box create: $(tail -1 "$W/box.err")"; exit 1; }
-id=$(python3 -I -c "import json,sys;print(json.load(open(sys.argv[1]))['id'])" "$W/box.json"); creating=; flock -u 9
+id=$(python3 -I -c "import json,sys;print(json.load(open(sys.argv[1]))['id'])" "$W/box.json"); probe_reg "$id"; creating=; flock -u 9
 discobox --auto-start-server=false admin box update "$id" --egress-allow "$IP" > /dev/null
 up=; for i in $(seq 1 40); do inbox true </dev/null >/dev/null 2>&1 && { up=1; break; }; sleep 5; done
 [ -n "$up" ] || { echo "FAIL (pre) sandbox $id shell never came up"; exit 1; }
@@ -137,10 +139,13 @@ else res SKIP d "thv-github.service not running: secret github-readonly not load
 # (e) Discobox's own audit of this sandbox
 sleep 3
 discobox --auto-start-server=false admin audit http --discobox "$id" --limit 1000000 -o json > "$W/audit.json" 2>/dev/null || true
-erc=0; python3 -I - "$W/audit.json" "$IP" > "$W/e.txt" <<'PY' || erc=$?
+erc=0; python3 -I - "$W/audit.json" "$IP" "$L" > "$W/e.txt" <<'PY' || erc=$?
 import collections, json, sys
-ex = json.load(open(sys.argv[1]))['exchanges']   # a missing key or a null fails (e)
-assert ex is not None, 'audit has no exchanges list'
+sys.path.insert(0, sys.argv[3]); from job_sweep import audit_incomplete   # one test of completeness, as job_sweep's
+a = json.load(open(sys.argv[1]))
+why = audit_incomplete(a)   # no list, truncated at the limit, or pools that could not answer: never clean
+if why: sys.exit(f'audit incomplete: {why}')
+ex = a['exchanges']
 h = lambda e: e.get('host', '').split(':')[0]
 ok = collections.Counter(h(e) for e in ex if not e.get('blocked'))
 mcp = [e for e in ex if 'mcp-proxy' in e.get('host', '') or 'mcp_servers' in e.get('url', '')]
@@ -219,7 +224,7 @@ PY
 # (j) host loopback: the box user (and so every sandbox, through passt) can reach high loopback ports, so every loopback
 # listener above 1023 must belong to Discobox, passt or thv (whose proxies the firewall refuses to the box user anyway).
 # The listing must itself succeed and list something; a failed or empty listing is a FAIL, never a PASS.
-if ssout=$(sudo -n ss -tlnpH) && odd=$(printf '%s\n' "$ssout" | python3 -I "$L/loopback_listeners.py"); then
+if ssout=$(sudo -n ss -tlnpH) && odd=$(printf '%s\n' "$ssout" | python3 -I "$L/loopback_listeners.py" "$IP" "$GWP"); then
   echo "PASS (j) every high loopback or wildcard listener is Discobox's, passt's or thv's"
 else
   echo "FAIL (j) unexpected listener(s) a sandbox could reach, or the listing or the check failed: ${odd:-no output}"; fails=$((fails + 1))
@@ -227,5 +232,17 @@ fi
 # (k) Claude Code runs in a fresh Claude box (stack/GAPS.md G10). A check only: stack_up repairs.
 if ko=$(bash "$L/claude_canary.sh" "$(get components.discobox.pool.name)" 2>&1); then res PASS k "$(tail -1 <<<"$ko")"
 else res FAIL k "$(tr '\n' ' ' <<<"$ko")"; fi
+# (l) the pool can resolve and reach a public name (stack/GAPS.md G16: on 12/27 the pool's DNS forwarder stopped and every
+# agent box failed to provision, while shell boxes and the host were fine). The test box is archived first; then
+# stack_lib's pool_dns_box (the same check a Claude job's preflight runs) makes its own box under the lock and archives it.
+rm_box "$id" || { echo "FAIL (cleanup) test box $id leaked"; leaked=1; }; id=
+if ! flock -w 1800 9; then res FAIL l "the box-cap lock was not free in 30 min"
+elif ! room=$(box_room); then flock -u 9; res FAIL l "$room"
+else
+  # pool_dns_box records its box (or a cut-short create's) under this lock, releases it itself, then archives
+  lo=$(pool_dns_box "stack-dns-$(date +%s)" "$W") && rc=0 || rc=$?
+  flock -u 9   # already released by pool_dns_box; unlocking an unheld lock succeeds
+  if [ "$rc" = 0 ]; then res PASS l "$lo"; else res FAIL l "$lo"; fi
+fi
 cleanup
 [ "$fails" -eq 0 ] && [ -z "${leaked:-}" ] && { echo "stack_test: ALL PASS (SKIPs listed above)"; exit 0; } || { echo "stack_test: $fails FAIL${leaked:+ + a leaked test box}"; exit 1; }
