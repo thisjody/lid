@@ -76,9 +76,11 @@ What changed:
   fan-out boxes count against the same limits. The rule for host services (no TCP port while jobs run) is in the
   README and G17; the preflight that enforces it is unchanged.
 
-How r2 was checked (all on the build box; nothing on the desk). r2 was built on the release and then rebased onto
-`192aba3`; the shas in this table before the final one are from before that rebase (private build history), and the
-rebase changed no file in `scripts/` or `stack/`.
+How r2 was checked (all on the build box; nothing on the desk). r2 was built on the release, rebased onto `192aba3`,
+and published as one squash commit; the r2 shas named below are from the private build history and are not in this
+repository's history (`192aba3` and the release shas before it are). The published code in `scripts/` and `stack/` and the
+tests are byte-identical to `4521eaf` (the code installed), and to `2d31b49` (the code tested) apart from one red-check
+log; only docs differ.
 
 | check | result |
 |---|---|
@@ -98,13 +100,18 @@ the suite on the host 557 passed, 2 failed (the two host-only tests above); the 
 (every path it names exists apart from the per-install `stack/site.yaml`, every script parses, the example site file
 loads, the route lock's self-test passes).
 
-The frozen head after the site-values round, `beadb88` (this commit after it changes only this file): the suite in a
-Discobox box passed (`== done PASS`; its count was not read before the build box was stopped); the suite on the host 572
-passed, 2 failed (the two host-only tests above); `tests/test_site_values.py` passed against the build box's own site
-file. The red checks' run log on `beadb88` reached `== done PASS` before the build box was stopped, but its per-row
-output (how many rows went red) was not read; read `~/scratch/r2-red-beadb88/out/shard-0/box/out/red.txt` first in the
-build box's next session, or rerun it. The last red run read in full is `b78b5e6` (63 of 63); `b87c021`'s also reached
-`== done PASS`, its rows likewise unread.
+The frozen head after the site-values round, `beadb88`: the suite on the host 572 passed, 2 failed (the two host-only
+tests above); `tests/test_site_values.py` passed against the build box's own site file; the red checks 69 of 69 red.
+
+The last code, `2d31b49` (a fix round after the live runs below: `--env` refuses `EPI_*` names, `--inline-prompt`
+refuses a NUL byte, `--timeout-min` refuses a leading zero, plus review follow-ups): the suite in a Discobox box 652
+passed, 0 failed (the route lock's self-test 11/11); the red checks 100 of 100 red (the unmutated baseline 309 passed).
+Everything after `2d31b49` changes only docs and a red-check log; the published tree is that code. That code was
+installed on the build box from `4521eaf` on 12/29: `stack_up` converged changing nothing beyond the shipped files, the
+route lock held (one Claude binding, to `api.anthropic.com` only), a Claude job with `--inline-prompt` ran end to end,
+and `--env EPI_INLINE_PROMPT=...`, a `--timeout-min` of `090` and a prompt with a NUL byte were each refused. A
+claude-security scan of `beadb88` to the final tree (21 files, 1,039 lines, high effort) found nothing: 0 findings,
+verification verified, 5 of 5 researchers returned.
 
 Not covered for r2, and not to be read as covered:
 - **Live runs, 12/28, on the build box with r2 installed (from `cc8899a`, whose scripts are `beadb88`'s).** The red
@@ -125,8 +132,8 @@ Not covered for r2, and not to be read as covered:
     audit: 22 requests, none blocked, only the expected hosts.
   - Not run live: `stack_test` and a Claude job on a pool whose DNS is down or whose proxy refuses (the refusal path,
     exit 12); that path is tested against a fake Discobox and a fake resolver only.
-  - The fix round after these runs (`disco_job.sh`'s launch checks above, and these docs) was checked by the suite and
-    the red checks in a box (below) and the desk review; it is re-checked live when the release is shipped.
+  - The fix round after these runs was checked by the suite and the red checks in a box, the security scan and a live
+    install (above).
 - (l) fetches plain http only and reads only the status: a pool that broke https tunnels but still answered plain http
   would pass it (on 12/27 both failed together), and a 200 from something other than example.com would too.
 - Step 0g's mode handling is tested through `claude_cred.sh` and `stack_site.py`, which run; the step itself in
@@ -326,6 +333,20 @@ On the published code (`scripts/` and `stack/` byte-identical to `7dc8e3a`):
 
 ## Known limits
 
+- `--src-tar` commits the unpacked tree with `git add -A`, which honours the tree's own `.gitignore` files and the box
+  user's global ignore file, and the box is built from that commit: a tracked file a `.gitignore` matches never reaches
+  the box, and nothing reports it. A caller that needs such files ships them some other way and checks the tree in
+  `--setup`.
+- When an agent job ends (done, failed or timed out), the work-in-progress export and the copy of the agent's log run
+  before the agent's unit is stopped, each bounded only by an hour's timeout; until then the agent keeps running, with
+  internet and its token swap.
+- A job's exit code is the first failure it hit: a job that ended with 10, 124 or 130 and also had an audit violation or
+  a leaked box keeps that code, and the violation shows only in its log (exit 3 is set only on an otherwise passing job).
+- `--timeout-min` bounds the agent's run only, not the job: lock waits, the DNS-check box, box creation, setup and
+  cleanup are outside it.
+- The git ref is passed to `git checkout` without a check that it does not start with `-`; the operator supplies it.
+- The audit's check for answers from the cloud metadata server parses an IPv4 host only; an IPv6 literal would not be
+  matched (the firewall refuses the box user either way, and the build box has no IPv6 route to it).
 - `lid_run.sh`'s `host.refuse_patterns` is matched only against the literal command text it sends. A repo URL, `--allow`
   hosts, and the contents of a prompt, setup or fan-out command file travel inside an encoded archive or on stdin and
   are not checked.
@@ -340,8 +361,8 @@ On the published code (`scripts/` and `stack/` byte-identical to `7dc8e3a`):
   chain does not.
 - When step 0g refuses, `stack_up` does not stop: it installs the rest, runs the Claude canary (`claude --version` in a
   fresh box, with the bindings as they are) and reports the failed route lock at its end.
-- `--env` refuses credential-looking names and `CLAUDE_*`/`EPI_*` names, but not the names bash reads at startup
-  (`SHELLOPTS`, `PS4`, `BASH_ENV` and the like). Such a name changes the worker's shell commands inside the box (for
+- `--env` refuses credential-looking names, `CLAUDE_*`/`EPI_*` names, `BASH_ENV` and `ENV`, but not the other names
+  bash reads at startup (`SHELLOPTS`, `BASHOPTS`, `PS4` and the like). Such a name changes the worker's shell commands inside the box (for
   example, it could fake the job's DONE poll); the box already runs at the agent's trust, and the operator chooses the
   names.
 

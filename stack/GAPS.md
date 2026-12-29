@@ -100,9 +100,11 @@ G1–G7 came from the first Discobox gate runs (mutation testing of a Python pro
   address as the same user, and Claude boxes run on Discobox's default egress, which allows it.
 - **Why it matters:** any Claude job could call the gateway's read tools with the site's GitHub token (the token stays
   in ToolHive's container). The gateway's log back to its first start shows only `stack_test`'s calls.
-- **Workaround in force:** `epistemic-agw.service` is stopped and disabled on the build box. **Do not run `stack_up`
-  until the fix lands: it re-enables the unit.** While it is off, `stack_test` (b) and (d) fail; that is expected, not a
+- **Workaround in force:** `epistemic-agw.service` is stopped and disabled on the build box. **Do not run `stack_up`,
+  or `stack_secret.sh` (which runs it twice), until the fix lands: it re-enables the unit.** While it is off, `stack_test` (b) and (d) fail; that is expected, not a
   regression. `--tools gateway` jobs cannot run.
+- **Not caught by the audit:** a Claude job's requests to the gateway's address count as allowed traffic, so a job
+  that called it would still pass its audit.
 - **Fix needed:** deny the host address on the claude-code harness's egress and allow it per job only with `--tools`
   (check that Discobox's policy can deny one address under its default), red test first; then re-enable the unit and
   rerun `stack_test`.

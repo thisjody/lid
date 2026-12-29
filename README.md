@@ -64,7 +64,8 @@ agent, so adding a provider means changing the lock itself.
   metadata server refuses the box user, which Discobox's proxy runs as), no unexpected TCP listener is open on loopback,
   a wildcard or the host's own address (checked once, at launch, by process name; other local addresses are not checked),
   and the token refresh timer is running.
-- **Audit.** Every web request a sandbox makes goes through Discobox's proxy and is logged. A job fails if the log
+- **Audit.** Every web request a sandbox makes through Discobox's proxy is logged (DNS lookups are not, nor a box's
+  direct reach to host loopback ports above 1023 through passt, which the listener check keeps closed while jobs run). A job fails if the log
   shows traffic it should not have: for an agent job, any tool-connector traffic or any answer from the cloud
   metadata server; for a command job, any request once its command starts (before then, refused requests and Discobox's own pool services pass). A log that cannot
   be read counts as a failure.
@@ -74,7 +75,8 @@ agent, so adding a provider means changing the lock itself.
   the first down and kills every running job. `job-sweep.timer` (every 5 minutes) audits, archives and closes a job
   whose worker died, and archives a check script's box whose script died, saving its audit without judging it (the
   saved audit is checked only for being complete). A box made between a create and its record (a SIGKILL, an OOM kill or
-  a reboot mid-create) is not swept.
+  a reboot mid-create) is still found if it is an agent job's (by its source path) or a fan-out box (by name); a
+  DNS-check, canary or probe box made that way is not swept.
 
 What leaves the box: never the token. It is added outside the sandbox, on the way out, and goes only to
 `api.anthropic.com`. A job's code and output could leave, though: an agent sandbox can reach the internet while the agent
@@ -84,7 +86,8 @@ runs (Discobox's default, which lets a box install what it needs at boot).
 
 - **Agent jobs** (`scripts/monitor/disco_job.sh`): give it a public repo URL (or a tarball), a git ref and a prompt file.
   It clones the code, runs Claude Code headless in a sandbox, exports the agent's commits as patches, saves the audit
-  summary and archives the sandbox. Up to 6 boxes of any kind run at once (fan-out, DNS-check and probe boxes count). Its options are in the script's header (`--env`, `--allow`,
+  summary and archives the sandbox. It refuses to start while 6 or more boxes of any kind are live (fan-out, DNS-check and probe boxes count); fan-out
+  jobs alone can fill the pool to its ceiling of 8. Its options are in the script's header (`--env`, `--allow`,
   `--setup`, `--timeout-min` (1 to 9999), `--tools gateway`, `--src-tar`). `--env` refuses credential-looking names and
   values, and any `EPI_*` name but `EPI_PLUGIN_DIR`. `--inline-prompt` (off by default) sends the prompt file's text
   itself as the agent's first request, as one argument to `claude -p` (at most 100 KB, not starting with `-`, with no
@@ -108,7 +111,8 @@ An agent job's result is the last `== <stage> exit N (why)` line of its `logs/ru
   own fetches a public name through the pool twice, a minute apart; any answer but a 200 gives 12: a failed lookup (502),
   the proxy refusing by policy (403, 407) or no answer at all. For a dead DNS the fix is to restart the pool by the boot
   path. This path has been run only against a fake Discobox and a fake resolver.
-- **124**: the job's time limit ran out. **130**: the worker got a signal (INT, TERM or HUP). **98**: the host was
+- **124**: the agent's time limit ran out (`--timeout-min` times the agent's run only, from its launch; the waits,
+  checks, box creation, setup and cleanup around it are not counted). **130**: the worker got a signal (INT, TERM or HUP). **98**: the host was
   shutting down; **99**: the worker died and the orphaned-job sweep closed the job.
 
 ## How it is checked
@@ -125,7 +129,7 @@ How it was verified, and what that found, is in [`docs/HOW-IT-WAS-VERIFIED.md`](
 tested, how, and what hasn't, is in `VERIFICATION.md`. The full set of checks ran on the pre-publication code. The
 changes since (r2: check scripts' own sandboxes swept if the script dies, the Claude credential mode, the pool DNS
 check) were checked by a smaller set, and run live on the build box on 12/28 from `cc8899a`; the fixes made after that
-run are re-checked live when this release is shipped. `VERIFICATION.md` says which checks ran on what.
+run were installed and checked live on 12/29 from `4521eaf`. `VERIFICATION.md` says which checks ran on what.
 
 ## Capacity (measured, see `VERIFICATION.md`)
 

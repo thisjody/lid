@@ -51,7 +51,7 @@ desk (laptop) ──lid_run.sh──▶ the build box <host.internal_ip> (host, 
 
 - `bash scripts/lid/stack_up.sh`: converge the box to the manifest (box must be ON). Idempotent. A thv pin bump restarts every thv unit, so the proxies run the new binary; the secret store is left as it is.
 - `bash scripts/lid/stack_test.sh`: invariants (a)–(l) plus an INFO line on what `initialize` carries, PASS/FAIL, nonzero on FAIL. Run after every stack change and before a job batch.
-- `pbpaste | bash scripts/lid/stack_secret.sh github-readonly --expires YYYY-MM-DD`: load or rotate the GitHub token, then up + test. Starts and stops the box itself if it was off.
+- `pbpaste | bash scripts/lid/stack_secret.sh github-readonly --expires YYYY-MM-DD`: load or rotate the GitHub token, then up + test. It runs `stack_up`, which re-enables the gateway (GAPS G20). Starts the box if it was off; it does not stop it (the idle shutdown does).
 - `bash scripts/lid/stack_check.sh`: the ▍STACK sweep section (pins vs upstream, advisories since pin, box drift if ON, secret expiry).
 - `scripts/monitor/disco_fan.sh <job> <repo> <sha> <cmd> --shards N [--workers W] [--deps req.txt] [--timeout-min M]`: a command job (no agent) fanned out across N boxes (ADR 26-11-06-001).
   - **Boxes:** the `shell` harness (0 secrets), egress denied from creation, the shard as unprivileged `job`, source by `git archive` + `discobox cp`.
