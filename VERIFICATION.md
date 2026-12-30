@@ -2,7 +2,7 @@
 
 What has been checked, how, and what has not. The raw run logs stay on the operator's machine (they carry site values);
 the numbers below come from them. Commits named here that are not in this repository's history (`ada41e5`, `bb9e26b`,
-`ed729f7`) are in the private pre-publication history. The published release (`7dc8e3a`, `192aba3`) had `scripts/` and
+`ed729f7`, `68e7c96`) are in the private pre-publication history. The published release (`7dc8e3a`, `192aba3`) had `scripts/` and
 `stack/` byte-identical to `bb9e26b` and `ed729f7`; r2 (below) changes them, and the sections after it describe the
 release unless they say otherwise.
 
@@ -359,6 +359,10 @@ On the published code (`scripts/` and `stack/` byte-identical to `7dc8e3a`):
   local IPv4 address (a docker bridge or a VPN interface, which a stock single-NIC build box doesn't have) is neither
   refused at preflight nor firewalled from the box user; the IPv6 chain has a catch-all for local addresses, the IPv4
   chain does not.
+- Setup's credential step (0g) refuses, before it changes anything, a second secret bound as `CLAUDE_CODE_OAUTH_TOKEN`.
+  A second secret bound any other way (as another variable, project-wide, or to a pool or a box) is not refused there.
+  The route lock catches it only after setup's earlier steps (packages, Discobox, the pool) have run: `stack_up`'s check
+  and every job's preflight then fail on it, so no job runs with it.
 - When step 0g refuses, `stack_up` does not stop: it installs the rest, runs the Claude canary (`claude --version` in a
   fresh box, with the bindings as they are) and reports the failed route lock at its end.
 - `--env` refuses credential-looking names, `CLAUDE_*`/`EPI_*` names, `BASH_ENV` and `ENV`, but not the other names

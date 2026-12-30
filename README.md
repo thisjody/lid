@@ -49,11 +49,8 @@ agent, so adding a provider means changing the lock itself.
   (ADR 26-11-02-001). A site can instead set `components.discobox.claude_credential: subscription`: the token is then a
   Claude subscription setup-token kept in Secret Manager and read by a separate system user on each refresh; lid's
   scripts never write it to disk (Discobox keeps the current token to swap it in, as it does in either mode). Either
-  way the route lock above is the same. Before its own credential step (0g) changes anything, setup refuses a second secret bound as
-  `CLAUDE_CODE_OAUTH_TOKEN`; a second secret bound any other way (as another variable, project-wide, or to a pool or a
-  box) is not refused there, and is caught by the route lock only after setup's changes, when `stack_up`'s check and
-  every job's preflight fail on it. The earlier setup steps (packages, Discobox, the pool) have run by then, and `stack_up`
-  carries on after the refusal and reports the failed route lock at its end.
+  way the route lock above is the same, and no job starts while a second secret is bound to the agent (see Known limits
+  in VERIFICATION.md).
 - **Tools through one gateway.** Agents call tools over MCP (Model Context Protocol, the standard way an agent talks to a
   tool). A job that asks for tools is given one address, [agentgateway](https://github.com/agentgateway/agentgateway), which
   refuses write tools and logs every call. Behind it, [ToolHive](https://github.com/stacklok/toolhive) runs each tool
@@ -128,12 +125,13 @@ An agent job's result is the last `== <stage> exit N (why)` line of its `logs/ru
 How it was verified, and what that found, is in [`docs/HOW-IT-WAS-VERIFIED.md`](docs/HOW-IT-WAS-VERIFIED.md). What has been
 tested, how, and what hasn't, is in `VERIFICATION.md`. The full set of checks ran on the pre-publication code. The
 changes since (r2: check scripts' own sandboxes swept if the script dies, the Claude credential mode, the pool DNS
-check) were checked by a smaller set, and run live on the build box on 12/28 from `cc8899a`; the fixes made after that
-run were installed and checked live on 12/29 from `4521eaf`. `VERIFICATION.md` says which checks ran on what.
+check) were checked by a smaller set and run live on the build box, and the fixes that run prompted were installed and
+checked live again. Those runs used commits from the private build history (`cc8899a`, then `4521eaf`), not this
+repository's; `VERIFICATION.md` says which checks ran on what.
 
 ## Capacity (measured, see `VERIFICATION.md`)
 
-These figures were measured on `bb9e26b`, before each Claude job made a pool DNS check box of its own; they were not
+These figures were measured on `bb9e26b` (private pre-publication history; see `VERIFICATION.md`), before each Claude job made a pool DNS check box of its own; they were not
 measured again. That box, and every fan-out box, counts against the same limits as the jobs' own boxes while it lives.
 
 - On the default pool (6 vCPU, 20 GiB, an n1-standard-8 host) at most **8 sandboxes run at once**: the 9th dies before
@@ -186,7 +184,7 @@ same). On 12/27 a Postgres container another project ran under podman on `127.0.
   - `stack_up.sh` brings a Debian 12 VM to the state the manifest describes, and changes nothing on a second run; run
     one at a time, since two at once are not locked against each other (this
     release was run on an existing build box, where it converged; the run from a blank VM was last done on the previous
-    release, `bb9e26b`);
+    release, `bb9e26b`, in the private pre-publication history);
   - `discobox_up.sh` (step 0 of `stack_up`) installs and configures Discobox;
   - `stack_test.sh`, `decoy_proof.sh`, `route_lock.py`: the checks above;
   - `stack_check.sh` compares the pins with upstream releases and advisories, and the box with the manifest;
