@@ -56,7 +56,8 @@ agent, so adding a provider means changing the lock itself.
   refuses write tools and logs every call. Behind it, [ToolHive](https://github.com/stacklok/toolhive) runs each tool
   server in its own container ([Podman](https://github.com/podman-container-tools/podman), rootless) and keeps that
   tool's credential there, so the job gets an address, never a token. A Claude job that did not ask for tools can
-  reach that address too (see Known limits in VERIFICATION.md); on our build box the gateway is off until that is fixed.
+  reach that address too (see Known limits in VERIFICATION.md). The fix, denying that address to Claude boxes and
+  allowing it per job with `--tools`, is next, not built; until then the gateway is off on our build box.
 - **Checks before a job starts.** An agent job also refuses to start unless the host firewall is up (the cloud
   metadata server refuses the box user, which Discobox's proxy runs as), no unexpected TCP listener is open on loopback,
   a wildcard or the host's own address (checked once, at launch, by process name; other local addresses are not checked),
@@ -168,7 +169,7 @@ service before running jobs. Only Discobox's, passt's and ToolHive's own listene
 expected. Both job drivers check this once, at preflight (TCP only, matching a listener to its owner by process name),
 and refuse to start, with exit 4 and "unexpected host listener(s) a
 box could reach", when anything else is listening (`scripts/lid/loopback_listeners.py`; `stack_test (j)` checks the
-same). On 12/27 a Postgres container another project ran under podman on `127.0.0.1:55439` stopped jobs this way.
+same). Once, a Postgres container another project ran under podman on `127.0.0.1:55439` stopped jobs this way.
 
 ## What's in the repo
 

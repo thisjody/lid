@@ -156,8 +156,8 @@ Not covered for r2, and not to be read as covered:
   that minute). The check scripts' own runs report their audits separately.
 - The site-value lint matches identifying values (and `refuse_patterns` entries) as substrings, with no length floor: a
   site whose name or secret is a very short or common word would fail it on ordinary text. It does not look for
-  `/home/<name>` paths (the tests use generic ones), the box user's name, or anything in git history: r2's own history before this round names site values, so it must be squashed (and checked
-  with `git log -S`) before it is published. Step 0g's error for an unreadable setup-token prints the site's project and
+  `/home/<name>` paths (the tests use generic ones), the box user's name, or anything in git history: r2's own history before this round named site values, so it was published as one squash commit
+  (`9643e99`), and `git log -S` finds none of those values in this repository's history. Step 0g's error for an unreadable setup-token prints the site's project and
   secret; a pasted log would carry them. A failed render can leave its 0600 temp file in `/tmp`.
 - `wif-refresh.timer` refreshes the site's `claude_secret` in either mode; a refresh of the subscription secret through
   `sub_token.sh` is not tested here. The worker's preflight messages and comments still speak of WIF only ("WIF token
